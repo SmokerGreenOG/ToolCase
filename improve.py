@@ -395,7 +395,7 @@ def print_report(report: dict, verbose: bool = False, lang: str = "en") -> None:
         print(t("looks_good", lang=lang))
 
 
-def find_python_files(directory: str, recursive: bool = False) -> list[str]:
+def find_python_files(directory: str, recursive: bool = False, no_recursive: bool = False) -> list[str]:
     """Vind Python-bestanden in een directory."""
     path = Path(directory)
     if not path.exists() or not path.is_dir():
@@ -434,7 +434,8 @@ def find_python_files(directory: str, recursive: bool = False) -> list[str]:
             rel_parts = candidate.parts
         return any(part in ignored_dirs for part in rel_parts)
 
-    if recursive:
+    # Directory: always recursive by default (--no-recursive to limit to top-level)
+    if not no_recursive:
         return sorted(str(p) for p in path.rglob("*.py") if not is_in_ignored_dir(p))
     else:
         return sorted(str(p) for p in path.glob("*.py") if not is_in_ignored_dir(p))
@@ -476,7 +477,8 @@ Voorbeelden:
     )
     parser.add_argument("target", nargs="?", help="Bestand of directory om te analyseren")
     parser.add_argument("--code", "-c", help="Code snippet direct analyseren")
-    parser.add_argument("--recursive", "-r", action="store_true", help="Recursief door directories")
+    parser.add_argument("--recursive", "-r", action="store_true", help="Recursief door directories (default: aan)")
+    parser.add_argument("--no-recursive", action="store_true", help="Alleen top-level .py bestanden scannen")
     parser.add_argument("--verbose", "-v", action="store_true", help="Uitgebreide uitvoer")
     parser.add_argument("--version", action="version", version="improve.py v5.5.0")
     parser.add_argument(
@@ -981,7 +983,7 @@ Voorbeelden:
         return EXIT_FINDINGS if has_issues else EXIT_OK
 
     elif path.is_dir():
-        files = find_python_files(target, args.recursive)
+        files = find_python_files(target, args.recursive, args.no_recursive)
         if not files:
             print(t("no_python_files", lang=lang, target=target))
             return EXIT_ERROR

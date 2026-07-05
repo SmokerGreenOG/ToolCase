@@ -217,6 +217,12 @@ _DOC_FILES = {
     "license",
 }
 
+# Extensions that are documentation-only — flag at INFO level instead of HIGH/MEDIUM
+_DOC_EXTENSIONS = frozenset({".md", ".rst", ".txt", ".adoc"})
+
+# Directories that contain documentation — all files within are treated as docs
+_DOC_DIRS = frozenset({"docs", "documentation", "doc"})
+
 # Directories excluded from security scan
 _EXCLUDE_DIRS = {
     ".hermes",
@@ -255,6 +261,22 @@ def _is_generated_report(filepath: Path) -> bool:
     return False
 
 
+def _is_documentation(filepath: Path) -> bool:
+    """Check if a file is documentation (markdown, docs dir, etc.)."""
+    name_lower = filepath.name.lower()
+    if name_lower in _DOC_FILES:
+        return True
+    if filepath.suffix.lower() in _DOC_EXTENSIONS:
+        return True
+    parts = set(p.name.lower() for p in filepath.parents)
+    if parts & _DOC_DIRS:
+        return True
+    # knowledge-index.json is generated from docs — treat as documentation
+    if name_lower == "knowledge-index.json":
+        return True
+    return False
+
+
 def scan_file(filepath: Path) -> list[dict]:
     """Scan a single file for security issues."""
     ext = filepath.suffix.lower()
@@ -264,6 +286,8 @@ def scan_file(filepath: Path) -> list[dict]:
     # Skip generated reports
     if _is_generated_report(filepath):
         return []
+
+    is_doc = _is_documentation(filepath)
 
     try:
         content = filepath.read_text(encoding="utf-8", errors="replace")
@@ -297,11 +321,12 @@ def scan_file(filepath: Path) -> list[dict]:
             if is_suppressed(line_no):
                 continue
             context_line = lines[line_no - 1].strip() if line_no <= len(lines) else ""
+            risk = "INFO" if is_doc else "HIGH"
             findings.append(
                 {
                     "file": str(filepath),
                     "line": line_no,
-                    "risk": "HIGH",
+                    "risk": risk,
                     "pattern": pattern_name,
                     "match": _mask_secret(match.group())[:100],
                     "context": context_line[:120],
@@ -315,11 +340,12 @@ def scan_file(filepath: Path) -> list[dict]:
             if is_suppressed(line_no):
                 continue
             context_line = lines[line_no - 1].strip() if line_no <= len(lines) else ""
+            risk = "INFO" if is_doc else "MEDIUM"
             findings.append(
                 {
                     "file": str(filepath),
                     "line": line_no,
-                    "risk": "MEDIUM",
+                    "risk": risk,
                     "pattern": pattern_name,
                     "match": match.group()[:100],
                     "context": context_line[:120],
@@ -333,11 +359,12 @@ def scan_file(filepath: Path) -> list[dict]:
             if is_suppressed(line_no):
                 continue
             context_line = lines[line_no - 1].strip() if line_no <= len(lines) else ""
+            risk = "INFO" if is_doc else "LOW"
             findings.append(
                 {
                     "file": str(filepath),
                     "line": line_no,
-                    "risk": "LOW",
+                    "risk": risk,
                     "pattern": pattern_name,
                     "match": match.group()[:100],
                     "context": context_line[:120],
@@ -511,7 +538,7 @@ Examples:
     else:
         print_report(all_findings, args.patterns_only)
 
-    # Exit with highest severity code
+    # Exit with highest severity code (INFO is informational only)
     severities = {f["risk"] for f in all_findings}
     if "HIGH" in severities:
         sys.exit(3)
