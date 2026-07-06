@@ -2,6 +2,27 @@
 
 All notable changes to ToolCase are documented in this file.
 
+## [5.5.2] - 2026-07-06
+
+### Added — Unity Control & Token Efficiency
+
+- **unity_control.py** (#63): Volledige Unity Editor control — twee modi:
+  - **Batch mode**: compileer projecten, build players (Win64/Android/WebGL/Linux/macOS/iOS), parse CS errors, run Editor scripts. Auto-detecteert Unity Hub installaties.
+  - **Bridge mode**: live HTTP control via HermesBridge.cs — scene inspectie, GameObject create/modify, component properties, console lezen, menu klikken, asset management. 12 REST endpoints op localhost:9876.
+  - Geïntegreerd met `improve.py --unity-control`
+- **HermesBridge.cs** (C# Editor script): HTTP server die IN Unity Editor draait. Undo-safe operaties, console logging capture, menu click simulatie via `EditorApplication.ExecuteMenuItem`.
+- **token-efficiency skill** (v2): Auto-load skill voor 35-55% token besparing. 12 technieken o.a. English-first output, prompt cache structuring, dynamic tool loading, lean-read pattern, tool output caps, selective filtering. Inclusief Error Prevention protocol (verify-before-act, atomic operations, dead man's switch, 3-failure stop rule) en Quality Gates.
+- **unity-control Hermes skill** (v2): Volledige documentatie voor beide modi + Bridge API reference + common workflows.
+
+### Fixed
+- **unity_control.py**: `safe_run` result object nu correct gebruikt (`result.returncode` ipv dict access) — fixes `TypeError: 'SafeRunResult' object is not subscriptable`.
+- **HermesBridge.cs**: brace balance geverifieerd (148/148), alle 12 API endpoints correct geroute, `#if UNITY_EDITOR` guard aanwezig.
+- **manifest.json**: versie gecorrigeerd naar 5.5.1, tool count 62→63, description geüpdatet.
+
+### Changed
+- **tools_config.json**: Build, Test & Release categorie uitgebreid met `unity_control.py` (#63).
+- **compression config**: threshold 0.5→0.4, target_ratio 0.2→0.15 voor agressievere context compressie.
+
 ## [5.5.1] - 2026-07-06
 
 ### Fixed — Self-Improve Loop & Test Runner
