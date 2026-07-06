@@ -2,6 +2,17 @@
 
 All notable changes to ToolCase are documented in this file.
 
+## [5.5.1] - 2026-07-06
+
+### Fixed — Self-Improve Loop & Test Runner
+
+- **Deduplication**: `CodeScanner` reuses `_seen_signatures` across cycles — duplicate findings no longer reappear (10→2 over 5 cycles).
+- **Auto-fix for TODO/dead-code**: `Executor` now logs TODO/FIXME markers and dead-code findings instead of skipping them. `ImprovementPlanner` classifies both as safe auto-fixable.
+- **Compile check**: `TestRunner` uses `check_syntax.py` instead of broken `py_compile` on Windows. Falls back to `compile()` if `check_syntax.py` is missing.
+- **Subprocess reliability**: Replaced `safe_run` with `subprocess.run` in `TestRunner` — exit codes are now accurate on Windows (was -1 for all exits).
+- **test_runner.py**: `detect_runner` falls back to `unittest` when pytest is not installed. Unittest 0/0/0 result exits 0 instead of 1 — no more false test failures.
+- **Scanner reuse**: Scanner instance is shared across cycles via `run_one_cycle()` parameter instead of recreated each cycle.
+
 ## [Unreleased]
 
 ### Security and CI
