@@ -45,6 +45,7 @@ Gebruik:
     python improve.py --backup-mgr <a> <t>       # Backup: snapshot/restore
     python improve.py --docs-sync <path>         # Analyze: docs check
     python improve.py --skill-install <name>     # Skill: installer
+    python improve.py --unity-control <project>  # Unity: batch mode control
     python improve.py --self-improve --target . --dry-run
 
   Extra:
@@ -626,7 +627,10 @@ Voorbeelden:
         "--docs-sync", metavar="PATH", help="Analyze: check of README/docs kloppen met code"
     )
     parser.add_argument(
-        "--skill-install", metavar="SKILL", help="Skill: installeer en valideer Hermes/Sabine skill"
+        "--skill-install", metavar="NAME", help="Skill: installeer en valideer Hermes/Sabine skills"
+    )
+    parser.add_argument(
+        "--unity-control", metavar="PATH", help="Unity: batch mode compile check, build, parse errors"
     )
     parser.add_argument(
         "--php-check", metavar="PATH", help="Scan: PHP code quality & security checker"
@@ -880,6 +884,7 @@ Voorbeelden:
         ("backup_mgr", "backup_manager.py", False),
         ("docs_sync", "docs_sync.py", False),
         ("skill_install", "skill_installer.py", False),
+        ("unity_control", "unity_control.py", False),
         ("php_check", "php_checker.py", False),
         ("php_complexity", "php_complexity.py", False),
         ("php_depgraph", "php_depgraph.py", False),
@@ -910,6 +915,7 @@ Voorbeelden:
                 "backup_mgr": "💾 BACKUP MANAGER",
                 "docs_sync": "📚 DOCS SYNC",
                 "skill_install": "🧩 SKILL INSTALLER",
+                "unity_control": "🎮 UNITY CONTROL",
                 "php_check": "🐘 PHP CHECKER",
                 "php_complexity": "📏 PHP COMPLEXITY",
                 "php_depgraph": "🔗 PHP DEPGRAPH",

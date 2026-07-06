@@ -1,8 +1,8 @@
 {
   "name": "toolcase-self-improve",
-  "version": "5.5.0",
+  "version": "5.5.1",
   "author": "SmokerGreenOG",
-  "description": "ToolCase v5.5.0 — 62 tools, APK Reverse Suite, RSI v2.0, safe_run executor, safe_delete, 10 safety rules",
+  "description": "ToolCase v5.5.1 — 63 tools, APK Reverse Suite, RSI v2.0, safe_run executor, safe_delete, 10 safety rules",
   "hermes": {
     "skill_type": "workflow",
     "tags": [
@@ -540,6 +540,14 @@
       "type": "Analyse",
       "risk": "Low",
       "desc": "Syntax checker — ast.parse() + compile() voor volledige validatie, vangt from __future__ placement errors"
+    },
+    {
+      "id": 63,
+      "name": "unity_control",
+      "script": "unity_control.py",
+      "type": "Execute",
+      "risk": "Medium",
+      "desc": "Unity Editor batch mode CLI — compileer, build, parse errors, run Editor scripts zonder GUI"
     }
   ],
   "categories": [
@@ -625,7 +633,8 @@
         29,
         30,
         31,
-        42
+        42,
+        63
       ]
     },
     {

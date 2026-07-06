@@ -15,6 +15,9 @@ All notable changes to ToolCase are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **unity_control.py** (#63): Unity Editor batch mode CLI tool — compileer projecten, build players, parse compile errors, run Editor scripts zonder GUI. Auto-detecteert Unity Hub installaties en projecten. Geïntegreerd met `improve.py --unity-control`.
+
 ### Security and CI
 - Added an independent Bandit 1.9.4 gate with SARIF artifacts and GitHub Code Scanning upload.
 - Replaced unsafe standard-library XML parsing with `defusedxml` for APK and PHPUnit inputs.

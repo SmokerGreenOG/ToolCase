@@ -1,9 +1,9 @@
 {
   "__meta": {
-    "version": "5.5.0",
+    "version": "5.5.1",
     "maker": "SmokerGreenOG",
-    "description": "ToolCase v5.5.0 — Code Improvement Toolkit configuratie",
-    "last_updated": "2026-06-29"
+    "description": "ToolCase v5.5.1 — Code Improvement Toolkit configuratie",
+    "last_updated": "2026-07-06"
   },
   "categories": [
     {
@@ -103,14 +103,15 @@
       "id": "build-test-release",
       "name": "Build, Test & Release",
       "icon": "📦",
-      "description": "Build diagnostics, test execution, release packaging en changelogs",
+      "description": "Build diagnostics, test execution, release packaging, Unity builds en changelogs",
       "tools": [
         "build_doctor.py",
         "test_runner.py",
         "release_packager.py",
         "changelog_generator.py",
         "dependency_audit.py",
-        "php_test_runner.py"
+        "php_test_runner.py",
+        "unity_control.py"
       ]
     },
     {
@@ -1098,6 +1099,23 @@
       "command": "python check_syntax.py [--json] [path]",
       "read_only": true,
       "needs_approval": false
+    },
+    {
+      "id": 63,
+      "name": "unity_control.py",
+      "type": "Execute",
+      "risk": "Medium",
+      "tags": [
+        "Build",
+        "Unity",
+        "GameDev",
+        "Terminal",
+        "Needs Approval"
+      ],
+      "description": "Bedien Unity Editor via batch mode CLI — compileer projecten, build players, parse compile errors, run Editor scripts zonder GUI",
+      "command": "python unity_control.py --compile-check <project_path>",
+      "read_only": false,
+      "needs_approval": true
     }
   ],
   "ignored_dirs": [
