@@ -9,6 +9,7 @@ description = "AI Agent Code Toolkit — 62 tools for code analysis, security, A
 readme = "README.md"
 license = "LicenseRef-ToolCase-1.0"
 requires-python = ">=3.11"
+dependencies = ["defusedxml>=0.7.1,<1.0"]
 authors = [{name = "SmokerGreenOG"}]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -37,6 +38,10 @@ test = [
 build = [
     "build",
     "twine",
+]
+dev = [
+    "bandit[sarif]==1.9.4",
+    "pre-commit>=4.0,<5.0",
 ]
 
 [tool.setuptools]

@@ -80,8 +80,8 @@ def test_tool_count_matches_registry():
     """manifest.json tool count must match tools_config.json."""
     import json
 
-    manifest = json.loads((ROOT / "manifest.json").read_text())
-    config = json.loads((ROOT / "tools_config.json").read_text())
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    config = json.loads((ROOT / "tools_config.json").read_text(encoding="utf-8"))
 
     mf_tools = manifest.get("tools", [])
     cf_tools = config.get("tools", [])

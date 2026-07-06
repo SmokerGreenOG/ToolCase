@@ -46,6 +46,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from toolcase_core.console import configure_console
+
+configure_console()
+
 # ── Constants ─────────────────────────────────────────────
 TOOLCASE_DIR = Path(__file__).parent.resolve()
 MAX_CYCLES_LIMIT = 5  # Hard limit to prevent infinite loops
@@ -254,6 +258,7 @@ class CodeScanner:
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
+                approval_required=False,
             )
             output = (r.stdout + r.stderr).strip()
             return {"exit_code": r.returncode, "output": output}
@@ -485,6 +490,7 @@ class CodeScanner:
                 in (
                     "i18n.py",
                     "_protect.py",
+                    "safe_delete.py",
                 )
             ):
                 continue
@@ -1358,7 +1364,10 @@ def main():
 
             # Stop on rollback or block
             if report.status in ("rolled_back", "blocked"):
-                print(f"\n  ⏹  Stopping — cycle {cycle} ended with status: {report.status}")
+                print(
+                    f"\n  ⏹  Stopping — cycle {cycle} ended with status: {report.status}",
+                    file=sys.stderr,
+                )
                 break
 
             # Stop if clean in safe-only mode

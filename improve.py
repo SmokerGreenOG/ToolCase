@@ -72,12 +72,10 @@ from pathlib import Path
 from typing import Optional
 
 from i18n import t, add_lang_arg, get_lang
+from toolcase_core.console import configure_console
 
 # Ensure UTF-8 output on all platforms (Windows cp1252 can't handle emoji/unicode)
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-if hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+configure_console()
 
 
 # ─────────────────────────────────────────────
@@ -473,6 +471,7 @@ Voorbeelden:
   python improve.py --list-tools                 # Toon alle 62 tools
   python improve.py --json-config                # Output tool config als JSON
   python improve.py --verify-install             # Controleer installatie
+  python improve.py --generate-docs docs/API.md  # Genereer API-documentatie
         """,
     )
     parser.add_argument("target", nargs="?", help="Bestand of directory om te analyseren")
@@ -491,6 +490,19 @@ Voorbeelden:
         "--verify-install",
         action="store_true",
         help="Controleer of ToolCase correct is geinstalleerd",
+    )
+    parser.add_argument(
+        "--generate-docs",
+        nargs="?",
+        const="docs/API.md",
+        metavar="OUTPUT",
+        help="Genereer API-documentatie uit tools_config.json",
+    )
+    parser.add_argument(
+        "--docs-format",
+        choices=["markdown", "html", "both"],
+        default="markdown",
+        help="Documentatieformaat voor --generate-docs (default: markdown)",
     )
 
     # Legacy tools
@@ -684,6 +696,19 @@ Voorbeelden:
             print(cfg_path.read_text(encoding="utf-8"))
         else:
             print('{"error": "tools_config.json not found"}')
+        return EXIT_OK
+
+    if args.generate_docs:
+        from toolcase_core.docs_generator import generate_docs
+
+        config_path = _data_path("tools_config.json")
+        try:
+            written = generate_docs(config_path, Path(args.generate_docs), args.docs_format)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"Documentation generation failed: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        for path in written:
+            print(f"Generated {path}")
         return EXIT_OK
 
     if args.verify_install:

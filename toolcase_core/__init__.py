@@ -11,9 +11,11 @@ Safety primitives (safe_run, safe_delete) remain as top-level modules
 for zero-dependency import from any single tool.
 """
 
+from toolcase_core.console import configure_console
 from toolcase_core.utils import collect_source_files, normalize_url
 
 __all__ = [
     "normalize_url",
     "collect_source_files",
+    "configure_console",
 ]

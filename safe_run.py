@@ -39,6 +39,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import IntEnum
@@ -95,14 +96,24 @@ def _get_log() -> logging.Logger:
     if _log is not None:
         return _log
 
-    # Use a user-writable location, not site-packages
-    log_dir = Path.home() / ".toolcase" / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-
     logger = logging.getLogger("safe_run")
     logger.setLevel(logging.INFO)
-
-    handler = logging.FileHandler(str(log_dir / "safe_run.log"), encoding="utf-8")
+    candidates = []
+    if os.environ.get("TOOLCASE_LOG_DIR"):
+        candidates.append(Path(os.environ["TOOLCASE_LOG_DIR"]))
+    candidates.extend(
+        [Path.home() / ".toolcase" / "logs", Path(tempfile.gettempdir()) / "toolcase" / "logs"]
+    )
+    handler: logging.Handler | None = None
+    for log_dir in candidates:
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            handler = logging.FileHandler(str(log_dir / "safe_run.log"), encoding="utf-8")
+            break
+        except OSError:
+            continue
+    if handler is None:
+        handler = logging.NullHandler()
     handler.setFormatter(
         logging.Formatter(
             "%(asctime)s | %(levelname)s | %(message)s",

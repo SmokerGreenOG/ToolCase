@@ -4,9 +4,9 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-ToolCase%201.0-7C3AED?style=flat-square)](LICENSE)
 [![Hermes](https://img.shields.io/badge/hermes--agent-ready-06b6d4?style=flat-square)]()
-[![Tests](https://img.shields.io/badge/tests-132-blue?style=flat-square)]()
+[![Tests](https://img.shields.io/badge/tests-148-blue?style=flat-square)]()
 [![Reliability](https://img.shields.io/badge/scanner--reliability-0.99-blue?style=flat-square)]()
-[![Audit](https://img.shields.io/badge/self--audit-beta-blue?style=flat-square)]()
+[![Bandit](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml/badge.svg)](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml)
 [![CI](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/ci.yml/badge.svg)](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/ci.yml)
 [![GitHub](https://img.shields.io/badge/github-SmokerGreenOG%2FToolCase-181717?style=flat-square&logo=github)]()
 
@@ -18,14 +18,16 @@
 
 ## 🛡️ Security
 
-ToolCase ondergaat continue security-audits via de eigen toolchain. De productiecode
-vermijdt `eval()`, `shell=True` en `os.system()` waar mogelijk. Security scanning
-is self-reported — geen externe audit.
+ToolCase combineert de eigen security-scanner met een onafhankelijke Bandit-scan.
+Bandit draait bij iedere pull request, wekelijks en bij iedere push naar de default
+branch. Het SARIF-resultaat wordt als artifact bewaard en naar GitHub Code Scanning
+geüpload.
 
 | Check | Status |
 |-------|--------|
-| HIGH severity findings (self-reported) | **0** |
-| MEDIUM severity findings (self-reported) | **0** |
+| HIGH/MEDIUM findings (ToolCase scanner) | **0** |
+| HIGH/MEDIUM findings (Bandit, medium+ confidence) | **0** |
+| External report | **Bandit SARIF artifact + Code Scanning** |
 | `eval()` / `exec()` in productiecode | **0** |
 | `shell=True` in subprocess | **0** |
 | `os.system()` calls | **0** |
@@ -39,6 +41,7 @@ is self-reported — geen externe audit.
 - **Backup manager workspace containment** (`backup_manager.py`): Workspace boundary — blocks writes outside workspace
 - **Skill installer hardening** (`skill_installer.py`): Symlink protection, path containment verification
 - **AST + compile syntax checks**: `check_syntax.py` uses `ast.parse()` + `compile()` for full validation
+- **Independent audit** (`security.yml`): pinned Bandit scan with an enforced medium/high gate and SARIF upload
 - **Maker attribution**: All tools contain `__maker__` + `_protect.py` for attribution
 
 > 💡 ToolCase is een **analyse-toolkit**, geen netwerkdienst. Het draait lokaal en voert
@@ -57,7 +60,9 @@ It gives you **62 tools** across 10 categories — from static analysis and secu
 
 **🆕 RSI v2.0**: Recursive Self-Improvement nu met Hermes LLM integratie — de RSI analyseert, Hermes fixt, de RSI leert. Geen API keys nodig.
 
-**Zero external dependencies. Python 3.11+ only.** Primarily tested on Linux; Windows support in beta (some tools may need `PYTHONIOENCODING=utf-8`).
+**Python 3.11+ with one hardened runtime dependency (`defusedxml`).** Linux and
+Windows are supported platforms and both gate every pull request on Python
+3.11, 3.12 and 3.13.
 
 ---
 
@@ -101,6 +106,14 @@ python -m http.server 8080 --directory .
 # → http://localhost:8080/dashboard.html
 ```
 
+The generated API reference is available as [Markdown](docs/API.md) and as a
+[searchable HTML page](docs/API.html). Regenerate both from the canonical tool
+registry:
+
+```bash
+python improve.py --generate-docs docs/API.md --docs-format both
+```
+
 ---
 
 ## 📦 Installation
@@ -119,7 +132,18 @@ pip install .
 toolcase --verify-install
 ```
 
-**Option C: Hermes skill only (for Hermes Agent users)**
+**Option C: Docker**
+
+```bash
+docker build -t toolcase .
+docker run --rm -v "$PWD:/workspace" toolcase .
+```
+
+The image runs as an unprivileged user. Mount the project to scan at
+`/workspace`; the image does not modify the host unless an explicitly mutating
+ToolCase command is selected.
+
+**Option D: Hermes skill only (for Hermes Agent users)**
 After installing with pip, copy the skill files including root scripts:
 ```bash
 mkdir -p ~/.hermes/skills/toolcase-self-improve/{scripts,references}
@@ -307,9 +331,41 @@ python recursive_self_improve.py . --cycles 5
 
 # Focus on code quality only
 python recursive_self_improve.py . --focus code-quality
+
+# Review and approve every proposed side effect
+python recursive_self_improve.py . --cycles 3 --human-in-loop
+
+# Inspect the append-only run history
+python recursive_self_improve.py . --show-history
 ```
 
-**Current test status:** 132 tests. Tests validate core functionality; full cross-platform CI pending.
+Mutating RSI runs persist their proposals, approvals, results and before/after
+quality metrics to `.rsi_history.json`. `--history-file` selects another file
+inside the workspace. `--no-report` disables both reports and history writes.
+
+### Pre-commit checks
+
+```bash
+python -m pip install pre-commit
+pre-commit install
+pre-commit run --all-files
+```
+
+The hooks run ToolCase's security scan, type-coverage report and syntax check
+before changes reach CI.
+
+### Windows support and known issues
+
+Windows is a stable, CI-gated platform. ToolCase escapes unsupported glyphs on
+legacy consoles, so the common CP1252 crash no longer requires a workaround.
+
+- Legacy terminals can still render status symbols differently; set
+  `PYTHONIOENCODING=utf-8` when output is consumed by an older wrapper.
+- PowerShell execution policy can block local activation scripts; call
+  `.venv\Scripts\python.exe` directly instead of activating the environment.
+- Language-specific analyzers still require their external toolchain on `PATH`.
+
+See [Windows troubleshooting](docs/WINDOWS.md) for commands and diagnostics.
 
 ---
 
@@ -352,13 +408,13 @@ ToolCase v5.5/
 |--------|-------|
 | Tools | 62 |
 | Categories | 10 |
-| Unit tests | 142 |
+| Unit tests | 148 |
 | Self-audit | Passing (compile + syntax) |
 | Syntax errors | 0 |
 | Security HIGH/MEDIUM | 0 |
-| Config/docs/security findings | Self-reported |
+| External security audit | Bandit passing; SARIF uploaded by CI |
 | License compliance | Passing |
-| Python files | 104 |
+| Python files | 108 |
 | Lines of code | 42,481+ |
 | RSI Quality | Self-audited |
 | E501 long lines | ~130 (under active reduction) |
@@ -371,7 +427,7 @@ ToolCase v5.5/
 ## ⚙️ Requirements
 
 - **Python 3.11+**
-- That's it. Zero external dependencies.
+- **defusedxml 0.7.1+** for untrusted XML from APK and PHPUnit inputs
 
 ---
 

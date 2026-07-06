@@ -19,7 +19,9 @@ __maker__ = "SmokerGreenOG"
 import _protect
 
 import logging
+import os
 import shutil
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -37,9 +39,26 @@ def _get_audit_log() -> logging.Logger:
     logger = logging.getLogger("safe_delete")
     if not logger.handlers:
         logger.setLevel(logging.INFO)
-        _AUDIT_LOG = Path.home() / ".toolcase" / "logs" / "delete_audit.log"
-        _AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(str(_AUDIT_LOG), encoding="utf-8")
+        candidates = []
+        if os.environ.get("TOOLCASE_LOG_DIR"):
+            candidates.append(Path(os.environ["TOOLCASE_LOG_DIR"]))
+        candidates.extend(
+            [
+                Path.home() / ".toolcase" / "logs",
+                Path(tempfile.gettempdir()) / "toolcase" / "logs",
+            ]
+        )
+        handler: logging.Handler | None = None
+        for log_dir in candidates:
+            try:
+                log_dir.mkdir(parents=True, exist_ok=True)
+                _AUDIT_LOG = log_dir / "delete_audit.log"
+                handler = logging.FileHandler(str(_AUDIT_LOG), encoding="utf-8")
+                break
+            except OSError:
+                continue
+        if handler is None:
+            handler = logging.NullHandler()
         handler.setFormatter(
             logging.Formatter(
                 "%(asctime)s | %(levelname)s | %(message)s",

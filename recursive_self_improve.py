@@ -65,7 +65,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
+
+from toolcase_core.console import configure_console
+
+configure_console()
 
 # ── Import LLM Bridge ──────────────────────────────────────────
 try:
@@ -285,6 +289,7 @@ class CycleReport:
     improvements_attempted: int = 0
     improvements_succeeded: int = 0
     improvements_failed: int = 0
+    improvements_declined: int = 0
     improvements_queued: int = 0  # Nieuw: naar LLM queue
     patterns_used: int = 0
     patterns_learned: int = 0
@@ -309,6 +314,7 @@ class CycleReport:
             "attempted": self.improvements_attempted,
             "succeeded": self.improvements_succeeded,
             "failed": self.improvements_failed,
+            "declined": self.improvements_declined,
             "queued": self.improvements_queued,
             "patterns_used": self.patterns_used,
             "patterns_learned": self.patterns_learned,
@@ -410,7 +416,7 @@ class ImprovementMemory:
         self, category: str, description: str, code: str = "", fix_method: str = "auto"
     ) -> str:
         """Register a learned pattern, or increment tries if it already exists."""
-        pid = hashlib.md5(f"{category}:{description}".encode()).hexdigest()[:12]
+        pid = hashlib.sha256(f"{category}:{description}".encode()).hexdigest()[:12]
         for p in self.patterns:
             if p.pattern_id == pid:
                 p.times_tried += 1
@@ -1332,6 +1338,9 @@ class RecursiveSelfImprove:
         no_report: bool = False,
         memory_path: Optional[Path] = None,
         llm_mode: str = "auto",
+        human_in_loop: bool = False,
+        history_path: Optional[Path] = None,
+        approval_func: Optional[Callable[[str], str]] = None,
     ):
         """
         llm_mode:
@@ -1345,6 +1354,9 @@ class RecursiveSelfImprove:
         self.dry_run = dry_run
         self.no_report = no_report
         self.llm_mode = llm_mode
+        self.human_in_loop = human_in_loop
+        self.history_path = history_path or (workspace / ".rsi_history.json")
+        self._approval_func = approval_func or input
         self.memory = ImprovementMemory(memory_path or (workspace / ".rsi_memory.json"))
         self.analyzer = SelfAnalyzer(workspace, focus)
         self.planner = ImprovementPlanner(self.memory, focus, self.analyzer)
@@ -1352,6 +1364,51 @@ class RecursiveSelfImprove:
         self.evaluator = Evaluator(workspace)
         self.reports: list[CycleReport] = []
         self.evolution_log: list[str] = []
+
+    def _approve_attempt(self, attempt: ImprovementAttempt, action: str) -> bool:
+        """Ask for explicit consent before an RSI side effect."""
+        if not self.human_in_loop:
+            return True
+        target = Path(attempt.file).name or attempt.file or "workspace"
+        prompt = f"Approve {action}: {attempt.description} [{target}]? [y/N] "
+        try:
+            answer = self._approval_func(prompt).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        approved = answer in {"y", "yes", "j", "ja"}
+        if not approved:
+            attempt.error = "declined_by_user"
+            print(_c("       - Skipped: no user approval", "yellow"))
+        return approved
+
+    def _append_history(self, report: CycleReport) -> None:
+        """Append one completed mutating cycle to the reviewable JSON history."""
+        if self.no_report or self.dry_run:
+            return
+        history: dict[str, Any] = {"version": "1.0", "runs": []}
+        if self.history_path.exists():
+            try:
+                loaded = json.loads(self.history_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("runs"), list):
+                    history = loaded
+            except (OSError, json.JSONDecodeError):
+                pass
+        history["runs"].append(
+            {
+                "timestamp": datetime.now().isoformat(),
+                "workspace": str(self.workspace),
+                "human_in_loop": self.human_in_loop,
+                "llm_mode": self.llm_mode,
+                "cycle": report.to_dict(),
+                "attempts": [attempt.to_dict() for attempt in report.attempts],
+            }
+        )
+        history["runs"] = history["runs"][-500:]
+        self.history_path.parent.mkdir(parents=True, exist_ok=True)
+        self.history_path.write_text(
+            json.dumps(history, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
 
     def run_cycle(self, cycle: int) -> CycleReport:
         """Run cycle.
@@ -1437,6 +1494,10 @@ class RecursiveSelfImprove:
             if self.llm_mode != "llm-queue":
                 print(_c(f"\n  4a. AUTO-FIX — Directe fixes toepassen...", "bold"))
                 for attempt in auto_attempts:
+                    if not self._approve_attempt(attempt, "auto-fix"):
+                        report.improvements_declined += 1
+                        report.attempts.append(attempt)
+                        continue
                     filepath = Path(attempt.file)
                     if not filepath.exists():
                         continue
@@ -1466,6 +1527,10 @@ class RecursiveSelfImprove:
                 print(_c(f"\n  4b. LLM-QUEUE — Complexe fixes naar Hermes...", "bold"))
                 queued = 0
                 for attempt in llm_attempts:
+                    if not self._approve_attempt(attempt, "LLM queue request"):
+                        report.improvements_declined += 1
+                        report.attempts.append(attempt)
+                        continue
                     rid = self.executor.submit_to_llm(attempt)
                     if rid:
                         queued += 1
@@ -1539,6 +1604,7 @@ class RecursiveSelfImprove:
         )
         if report.status not in ("rolled_back", "pending_llm"):
             report.status = "completed"
+        self._append_history(report)
         self.reports.append(report)
         return report
 
@@ -1733,6 +1799,8 @@ class RecursiveSelfImprove:
             "focus": self.focus,
             "dry_run": self.dry_run,
             "llm_mode": self.llm_mode,
+            "human_in_loop": self.human_in_loop,
+            "history_file": str(self.history_path),
             "cycles_completed": len(self.reports),
             "memory_patterns": len(self.memory.patterns),
             "memory_attempts": len(self.memory.history),
@@ -1780,6 +1848,21 @@ def main() -> None:
     parser.add_argument("--json", "-j", action="store_true", help="JSON output")
     parser.add_argument("--no-report", action="store_true", help="Geen rapport of memory opslaan")
     parser.add_argument("--learn-from", metavar="FILE", help="Laad memory uit bestand")
+    parser.add_argument(
+        "--human-in-loop",
+        action="store_true",
+        help="Vraag voor iedere fix of LLM-queueactie expliciete goedkeuring",
+    )
+    parser.add_argument(
+        "--history-file",
+        metavar="FILE",
+        help="RSI runhistorie binnen de workspace (default: .rsi_history.json)",
+    )
+    parser.add_argument(
+        "--show-history",
+        action="store_true",
+        help="Toon de opgeslagen RSI runhistorie en stop",
+    )
 
     # v2.0 LLM bridge modi
     parser.add_argument(
@@ -1803,6 +1886,26 @@ def main() -> None:
         print(f"Error: '{args.path}' bestaat niet", file=sys.stderr)
         sys.exit(1)
 
+    history_path = (
+        (target / args.history_file).resolve()
+        if args.history_file and not Path(args.history_file).is_absolute()
+        else Path(args.history_file).resolve()
+        if args.history_file
+        else target / ".rsi_history.json"
+    )
+    try:
+        history_path.relative_to(target)
+    except ValueError:
+        print("Error: --history-file moet binnen de workspace staan", file=sys.stderr)
+        sys.exit(1)
+
+    if args.show_history:
+        if not history_path.exists():
+            print(f"Error: geen RSI-historie gevonden in '{history_path}'", file=sys.stderr)
+            sys.exit(1)
+        print(history_path.read_text(encoding="utf-8"))
+        return
+
     # Bepaal LLM mode
     if args.auto_only:
         llm_mode = "auto-only"
@@ -1820,6 +1923,8 @@ def main() -> None:
         no_report=args.no_report,
         memory_path=Path(args.learn_from).resolve() if args.learn_from else None,
         llm_mode=llm_mode,
+        human_in_loop=args.human_in_loop,
+        history_path=history_path,
     )
 
     if args.llm_eval:

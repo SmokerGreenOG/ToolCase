@@ -16,3 +16,10 @@ data. Report the vulnerability privately through GitHub Security Advisories:
 
 Include the affected tool, reproduction steps, impact and a suggested fix when
 available.
+
+## Automated verification
+
+The repository runs both ToolCase's internal scanner and Bandit. Bandit results
+are emitted as SARIF, retained as a workflow artifact and uploaded to GitHub Code
+Scanning. Medium/high-severity findings with medium/high confidence fail the
+security workflow.

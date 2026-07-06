@@ -9,7 +9,7 @@ import stat
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
-from xml.etree import ElementTree
+from defusedxml import ElementTree
 
 from .patterns import (
     EMAIL_RE,

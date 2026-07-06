@@ -14,6 +14,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+for stream in (sys.stdout, sys.stderr):
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(errors="backslashreplace")
+
 try:
     import tomllib
 except ImportError:
@@ -64,7 +69,7 @@ def check_version(path: str, label: str, pattern: str, content: str = None) -> N
 
 # ── Mandatory config files ─────────────────────────────
 try:
-    with open(ROOT / "manifest.json") as f:
+    with open(ROOT / "manifest.json", encoding="utf-8") as f:
         mf = json.load(f)
     mv = mf["version"]
     if canonical and mv != canonical:
@@ -75,7 +80,7 @@ except Exception as e:
     errors.append(f"manifest.json: {e}")
 
 try:
-    with open(ROOT / "tools_config.json") as f:
+    with open(ROOT / "tools_config.json", encoding="utf-8") as f:
         tc = json.load(f)
     tv = tc["__meta"]["version"]
     tc_count = len(tc["tools"])
@@ -83,7 +88,7 @@ try:
         errors.append(f"tools_config.json ({tv}) != pyproject.toml ({canonical})")
     # Tool count must match manifest.json, not a hardcoded number
     try:
-        with open(ROOT / "manifest.json") as mf:
+        with open(ROOT / "manifest.json", encoding="utf-8") as mf:
             mf_data = json.load(mf)
         mf_count = len(mf_data.get("tools", []))
         if tc_count != mf_count:
@@ -257,6 +262,9 @@ if readme:
             and "build" not in p.parts
             and "dist" not in p.parts
             and ".egg-info" not in str(p)
+            and ".git" not in p.parts
+            and ".pre-commit-cache" not in p.parts
+            and not any(part == "venv" or part.startswith(".venv") for part in p.parts)
         ]
     )
     # Check README claims

@@ -1,0 +1,23 @@
+repos:
+  - repo: local
+    hooks:
+      - id: toolcase-security-scan
+        name: ToolCase security scan
+        entry: python security_scan.py . --json
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: toolcase-type-coverage
+        name: ToolCase type coverage report
+        entry: python type_coverage.py . --json
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: toolcase-syntax
+        name: ToolCase syntax check
+        entry: python check_syntax.py
+        language: system
+        pass_filenames: false
+        types: [python]

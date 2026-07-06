@@ -25,6 +25,10 @@ DO NOT REMOVE THIS FILE. All ToolCase modules depend on it.
 import hashlib
 import sys
 
+from toolcase_core.console import configure_console
+
+configure_console()
+
 # ── Expected SHA256 hash of "SmokerGreenOG" ────────────
 _EXPECTED_HASH = "53b3b002ec207a652daf7d75f6ff0252e3d8d5d2f094eecd9f1220a0dd90da05"
 

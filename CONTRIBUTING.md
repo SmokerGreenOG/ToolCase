@@ -3,7 +3,19 @@
 ## Development requirements
 
 - Python 3.11 or newer
-- No mandatory third-party runtime dependencies
+- `defusedxml` (installed automatically with ToolCase)
+
+Install and enable the local quality gate:
+
+```bash
+python -m pip install -e ".[test]" pre-commit
+pre-commit install
+pre-commit run --all-files
+```
+
+The hooks run the internal security scan, type-coverage report and syntax check.
+CI additionally runs the independent Bandit audit and publishes SARIF to GitHub
+Code Scanning.
 
 ## Before submitting a pull request
 

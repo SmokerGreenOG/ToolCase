@@ -2,6 +2,27 @@
 
 All notable changes to ToolCase are documented in this file.
 
+## [Unreleased]
+
+### Security and CI
+- Added an independent Bandit 1.9.4 gate with SARIF artifacts and GitHub Code Scanning upload.
+- Replaced unsafe standard-library XML parsing with `defusedxml` for APK and PHPUnit inputs.
+- Changed QuickServe's default bind address from all interfaces to loopback.
+- Replaced RSI's non-security MD5 identifier with SHA-256.
+- Added local pre-commit security, type-coverage and syntax gates.
+
+### Windows and packaging
+- Promoted Windows to a CI-gated supported platform across Python 3.11-3.13.
+- Fixed corrupted PowerShell paths for installed-wheel CLI checks.
+- Added deterministic UTF-8 console configuration and a CP1252 regression test.
+- Added a non-root Docker image and documented volume-based usage.
+
+### RSI and documentation
+- Added `--human-in-loop`, requiring approval before every fix or LLM queue request.
+- Added persistent `.rsi_history.json`, `--history-file` and `--show-history`.
+- Added `--generate-docs` with Markdown and searchable standalone HTML output.
+- Added Windows troubleshooting guidance and a scoped roadmap for larger integrations.
+
 ## [5.5.0] - 2026-06-24
 
 ### Security — Critical fixes

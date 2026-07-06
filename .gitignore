@@ -43,6 +43,7 @@ release/
 .rsi_backups/
 .rsi_fix_queue/
 .rsi_memory.json
+.rsi_history.json
 
 # Test fixtures (intentionally vulnerable code)
 tests/fixtures/
@@ -53,3 +54,8 @@ node_modules/
 # Temp leftovers from fixers
 _fix_*.py
 .safe_run.log
+bandit.sarif
+.pre-commit-cache/
+.coverage
+.pytest_cache/
+htmlcov/

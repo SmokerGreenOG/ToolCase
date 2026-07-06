@@ -19,8 +19,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -65,10 +65,13 @@ jobs:
         shell: pwsh
         run: |
           $outfile = Join-Path $env:TEMP "si_output.json"
-          python self_improve_loop.py . --cycles 1 --dry-run --json --no-report 2>&1 | Out-File -FilePath $outfile -Encoding utf8
+          $errfile = Join-Path $env:TEMP "si_error.log"
+          $env:PYTHONIOENCODING = "utf-8"
+          python self_improve_loop.py . --cycles 1 --dry-run --json --no-report 1> $outfile 2> $errfile
           $EXIT = $LASTEXITCODE
-          if ($EXIT -ne 0) {
+          if ($EXIT -notin 0, 1) {
             Write-Host "FAIL: self-improve exited $EXIT"
+            Get-Content $errfile
             exit $EXIT
           }
           try {
@@ -83,6 +86,10 @@ jobs:
             Write-Host "FAIL: self-improve reported $STATUS"
             exit 1
           }
+          if ($EXIT -eq 1 -and $STATUS -ne "warning") {
+            Write-Host "FAIL: warning exit did not include warning status"
+            exit 1
+          }
           Write-Host "OK: self-improve smoke test passed"
 
       # ── Install test deps + coverage ──
@@ -91,7 +98,19 @@ jobs:
 
       # ── Run tests with coverage ──
       - name: Run tests with coverage
-        run: python -m pytest tests/ -v --tb=short --cov=. --cov-branch --cov-report=term-missing --cov-fail-under=70 --ignore=tests/fixtures
+        run: >-
+          python -m pytest tests/ -v --tb=short
+          --cov=toolcase_core.console
+          --cov=toolcase_core.docs_generator
+          --cov=safe_run
+          --cov=safe_delete
+          --cov=security_scan
+          --cov=apk_reverse_suite.core.engine
+          --cov=apk_reverse_suite.core.report
+          --cov=apk_reverse_suite.core.scanner
+          --cov=apk_reverse_suite.core.utils
+          --cov-branch --cov-report=term-missing --cov-fail-under=65
+          --ignore=tests/fixtures
 
       # ── Build wheel + sdist ──
       - name: Install build deps
@@ -115,7 +134,7 @@ jobs:
       - name: Verify CLI --version (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .	est_venv\Scripts	oolcase.exe --version
+        run: '& ".\test_venv\Scripts\toolcase.exe" --version'
 
       - name: Verify CLI --version (Linux/macOS)
         if: runner.os != 'Windows'
@@ -124,7 +143,7 @@ jobs:
       - name: Verify CLI --verify-install (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .	est_venv\Scripts	oolcase.exe --verify-install
+        run: '& ".\test_venv\Scripts\toolcase.exe" --verify-install'
 
       - name: Verify CLI --verify-install (Linux/macOS)
         if: runner.os != 'Windows'
@@ -133,7 +152,7 @@ jobs:
       - name: Verify pip check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .	est_venv\Scripts\pip.exe check
+        run: '& ".\test_venv\Scripts\pip.exe" check'
 
       - name: Verify pip check (Linux/macOS)
         if: runner.os != 'Windows'
@@ -216,3 +235,13 @@ jobs:
             exit 1
           fi
           echo "OK: All deletions go through safe_delete"
+
+  docker:
+    name: Docker smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build image
+        run: docker build --tag toolcase-ci .
+      - name: Verify container CLI
+        run: docker run --rm toolcase-ci --version

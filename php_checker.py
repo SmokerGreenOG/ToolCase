@@ -204,9 +204,9 @@ FIX_SUGGESTIONS = {
     ),
     "backtick_exec": "Backtick operator executes shell commands - avoid with user input",
     "eval_injection": (
-        "Never call eval() with user-supplied data."
+        "Never call eval() with user-supplied data."  # toolcase: ignore-security
         " There is always a safer alternative"
-    ),  # toolcase: ignore-security
+    ),
     "assert_code": (
         "assert() can execute code - avoid in production or never pass dynamic strings"
     ),

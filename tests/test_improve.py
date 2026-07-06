@@ -135,7 +135,7 @@ class TestImproveCore(unittest.TestCase):
         from pathlib import Path
 
         source = Path(__file__).parent.parent / "improve.py"
-        tree = ast.parse(source.read_text())
+        tree = ast.parse(source.read_text(encoding="utf-8"))
 
         # Find the if args.core_scan block and extract tool script names
         core_scan_found = False

@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+*.bak
+.backups
+.rsi_backups
+.rsi_fix_queue
+.rsi_reports
+.self_improve_reports
+build
+dist
+*.egg-info
+tests

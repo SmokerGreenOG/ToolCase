@@ -89,7 +89,7 @@ def check() -> dict:
     # .gitignore check
     gi = ROOT / ".gitignore"
     if gi.exists():
-        patterns = gi.read_text().splitlines()
+        patterns = gi.read_text(encoding="utf-8").splitlines()
         count = sum(1 for p in patterns if p.strip() and not p.startswith("#"))
         ok.append(f".gitignore: {count} patterns")
         # Check for common misses

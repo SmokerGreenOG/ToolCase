@@ -12,3 +12,4 @@ graft tests
 graft scripts
 graft docs
 graft demo
+global-exclude __pycache__ *.py[cod]
