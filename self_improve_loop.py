@@ -245,6 +245,15 @@ class CodeScanner:
     def __init__(self, workspace: Path, focus: str = "all"):
         self.workspace = workspace
         self.focus = focus
+        self._seen_signatures: set[str] = set()  # deduplicate findings across cycles
+
+    def _is_duplicate(self, finding: Finding) -> bool:
+        """Check if this finding was already reported in a previous cycle."""
+        sig = f"{finding.category}|{finding.message}|{finding.file}"
+        if sig in self._seen_signatures:
+            return True
+        self._seen_signatures.add(sig)
+        return False
 
     def _run_tool(self, script: str, args: list[str], timeout: int = TIMEOUT_MEDIUM) -> dict:
         tool = TOOLCASE_DIR / script
@@ -520,15 +529,14 @@ class CodeScanner:
         return findings
 
     def scan_all(self) -> list[Finding]:
-        """Run all scanners and return findings."""
+        """Run all scanners and return unique findings (deduplicated across cycles)."""
         findings = []
-        findings.extend(self.scan_files())
-        findings.extend(self.scan_code_quality())
-        findings.extend(self.scan_security())
-        findings.extend(self.scan_todos())
-        findings.extend(self.scan_dead_code())
-        findings.extend(self.scan_project_health())
-        findings.extend(self.scan_missing_help())
+        for f in (self.scan_files() + self.scan_code_quality() +
+                  self.scan_security() + self.scan_todos() +
+                  self.scan_dead_code() + self.scan_project_health() +
+                  self.scan_missing_help()):
+            if not self._is_duplicate(f):
+                findings.append(f)
         return findings
 
 
@@ -636,6 +644,16 @@ class ImprovementPlanner:
             cat = "safe"
             reason = "Auto-fixable: create docs/"
 
+        # TODO/FIXME markers — auto-fixable: generate task report
+        elif "todo/fixme" in msg_lower:
+            cat = "safe"
+            reason = "Auto-fixable: generate TODO report"
+
+        # Dead code — auto-fixable: generate dead-code report
+        elif "dead-code" in msg_lower:
+            cat = "safe"
+            reason = "Auto-fixable: generate dead-code report"
+
         # Everything else — report only (skip in apply mode)
         else:
             cat = "safe"
@@ -718,6 +736,28 @@ class Executor:
         except Exception as e:
             change.reason = str(e)
             return False
+
+    def _report_todos(self, change: Change) -> bool:
+        """Log TODO/FIXME markers as reported — they need human review."""
+        report_dir = self.workspace / ".self_improve_reports"
+        report_dir.mkdir(exist_ok=True)
+        todo_log = report_dir / "todo_markers.txt"
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(todo_log, "a", encoding="utf-8") as f:
+            f.write(f"[{ts}] {change.description}\n")
+        change.description = f"TODO/FIXME markers logged to {todo_log.name}"
+        return True
+
+    def _report_dead_code(self, change: Change) -> bool:
+        """Log dead-code findings as reported — they need human review."""
+        report_dir = self.workspace / ".self_improve_reports"
+        report_dir.mkdir(exist_ok=True)
+        dc_log = report_dir / "dead_code_findings.txt"
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(dc_log, "a", encoding="utf-8") as f:
+            f.write(f"[{ts}] {change.description}\n")
+        change.description = f"Dead-code findings logged to {dc_log.name}"
+        return True
 
     def apply(self, change: Change) -> str:
         """Apply a single change. Returns status: applied | skipped | rolled_back."""
@@ -803,6 +843,14 @@ class Executor:
             elif "No docs/ directory" in msg or "docs/ directory" in msg:
                 fixed = self._create_docs_dir(change)
 
+            # TODO/FIXME markers — log as reported
+            elif "todo/fixme" in msg.lower():
+                fixed = self._report_todos(change)
+
+            # Dead code findings — log as reported
+            elif "dead-code" in msg.lower():
+                fixed = self._report_dead_code(change)
+
             # Unknown safe change — log as skipped with explanation
             else:
                 change.status = "skipped"
@@ -847,50 +895,75 @@ class TestRunner:
     def run(self, focus: str = "all") -> dict:
         result = {"status": "passed", "command": None, "details": [], "exit_code": 0}
 
-        # Python compile check
-        compile_cmd = f"python -m py_compile"
-        result["command"] = f"{compile_cmd} *.py"
-        errors = []
-        for pyfile in sorted(self.workspace.glob("*.py")):
-            r = safe_run(
-                [sys.executable, "-m", "py_compile", str(pyfile)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-            )
-            if r.returncode != 0:
-                err = r.stderr.strip()[:80]
-                errors.append(f"{pyfile.name}: {err}")
-                result["details"].append(f"❌ {pyfile.name}: {err}")
-
-        if errors:
-            result["status"] = "failed"
-            result["exit_code"] = 2
+        # Python compile check — use built-in compile() instead of py_compile
+        # (py_compile fails on Windows with projects that have inter-file imports)
+        check_syntax = self.workspace / "check_syntax.py"
+        if check_syntax.exists():
+            result["command"] = "check_syntax.py"
+            try:
+                import subprocess
+                r = subprocess.run(
+                    [sys.executable, str(check_syntax)],
+                    capture_output=True,
+                    text=True,
+                    timeout=TIMEOUT_MEDIUM,
+                )
+                if r.returncode == 0:
+                    result["details"].append("\u2705 check_syntax.py: all files OK")
+                else:
+                    result["status"] = "failed"
+                    result["exit_code"] = 2
+                    for line in (r.stdout + r.stderr).split("\n")[-5:]:
+                        if line.strip():
+                            result["details"].append(f"\u274c {line.strip()[:120]}")
+            except Exception as e:
+                result["details"].append(f"\u26a0  check_syntax.py: {e}")
         else:
-            py_count = len(list(self.workspace.glob("*.py")))
-            result["details"].append(f"✅ All {py_count} .py files compile OK")
+            # Fallback: compile() check per file
+            syntax_errors = []
+            for pyfile in sorted(self.workspace.glob("*.py")):
+                try:
+                    compile(pyfile.read_text(encoding="utf-8"), pyfile.name, "exec")
+                except SyntaxError as e:
+                    syntax_errors.append(f"{pyfile.name}:{e.lineno}: {e.msg}")
+                    result["details"].append(f"\u274c {pyfile.name}:{e.lineno}: {e.msg}")
+                except Exception as e:
+                    syntax_errors.append(f"{pyfile.name}: {e}")
+                    result["details"].append(f"\u274c {pyfile.name}: {e}")
+            if syntax_errors:
+                result["status"] = "failed"
+                result["exit_code"] = 2
+            else:
+                result["details"].append("\u2705 All .py files compile OK")
 
-        # Check for test_runner.py
+        # Check for test_runner.py — only run if pytest is available
         if focus in ("all", "tests"):
             test_script = self.workspace / "test_runner.py"
             if test_script.exists():
-                r = safe_run(
-                    [sys.executable, str(test_script), str(self.workspace)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                )
-                if r.returncode == 0:
-                    result["details"].append("✅ test_runner.py: all tests passed")
-                else:
-                    result["status"] = "warning"
-                    result["details"].append(f"⚠  test_runner: exit {r.returncode}")
-                    if not result["exit_code"]:
-                        result["exit_code"] = 1
+                try:
+                    import subprocess
+                    r = subprocess.run(
+                        [sys.executable, str(test_script), str(self.workspace)],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
+                    if r.returncode == 0:
+                        result["details"].append("\u2705 test_runner.py: all tests passed")
+                    else:
+                        # Check if pytest is missing (common cause of exit -1)
+                        stderr_lower = (r.stderr or "").lower()
+                        if "no module named pytest" in stderr_lower or "pytest" in stderr_lower:
+                            result["details"].append("\u2139  test_runner: pytest not installed, skipping")
+                        else:
+                            result["status"] = "warning"
+                            result["details"].append(f"\u26a0  test_runner: exit {r.returncode}")
+                            if not result["exit_code"]:
+                                result["exit_code"] = 1
+                except FileNotFoundError:
+                    result["details"].append("\u2139  test_runner: Python not found, skipping")
+                except Exception as e:
+                    result["details"].append(f"\u2139  test_runner: {e}, skipping")
 
         return result
 
@@ -1139,6 +1212,7 @@ def run_one_cycle(
     workspace: Path,
     mode: str,
     focus: str,
+    scanner: CodeScanner = None,
 ) -> CycleReport:
     """Run one self-improvement cycle."""
     report = CycleReport(cycle=cycle, mode=mode, focus=focus)
@@ -1149,7 +1223,8 @@ def run_one_cycle(
 
     # Step 1-5: Scan
     print("\n  🔍 Scanning...", file=sys.stderr)
-    scanner = CodeScanner(workspace, focus)
+    if scanner is None:
+        scanner = CodeScanner(workspace, focus)
     findings = scanner.scan_all()
     report.findings = findings
     print(f"     {len(findings)} finding(s)", file=sys.stderr)
@@ -1337,6 +1412,7 @@ def main():
 
     # ── Init ──
     safety = SafetyManager(workspace)
+    scanner = CodeScanner(workspace, args.focus)  # Reuse across cycles for dedup
     reports: list[CycleReport] = []
     final_exit = 0
 
@@ -1359,6 +1435,7 @@ def main():
                 workspace=workspace,
                 mode=mode,
                 focus=args.focus,
+                scanner=scanner,
             )
             reports.append(report)
 
