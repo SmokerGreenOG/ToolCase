@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "toolcase"
-version = "5.5.0"
-description = "AI Agent Code Toolkit — 62 tools for code analysis, security, APK reverse engineering suite, and recursive self-improvement"
+version = "5.5.2"
+description = "AI Agent Code Toolkit — 63 tools: Unity Editor Bridge, token-efficiency, APK reverse engineering, recursive self-improvement"
 readme = "README.md"
 license = "LicenseRef-ToolCase-1.0"
 requires-python = ">=3.11"
@@ -113,6 +113,7 @@ py-modules = [
     "todo_tracker",
     "type_coverage",
     "ui_consistency",
+    "unity_control",
     "workspace_indexer",
 ]
 
@@ -131,6 +132,8 @@ include = ["apk_reverse_suite", "apk_reverse_suite.*", "demo", "demo.*", "docs",
     "icon.png",
     "icon.svg",
 ]
+"share/toolcase/skills/token-efficiency" = ["skills/token-efficiency/SKILL.md"]
+"share/toolcase/templates" = ["templates/HermesBridge.cs"]
 
 [tool.pytest.ini_options]
 addopts = "-v --tb=short"

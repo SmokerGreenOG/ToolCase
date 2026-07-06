@@ -42,6 +42,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -204,8 +205,8 @@ def _run_unity(unity_path: Path, args: str, timeout: int,
         raise ValueError(
             f"Unsafe Unity command rejected. Use -batchmode -quit. Got: {args[:100]}"
         )
-    cmd = f'"{unity_path}" {args}'
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True,
+    cmd = [str(unity_path)] + shlex.split(args)
+    return subprocess.run(cmd, capture_output=True, text=True,
                           timeout=timeout, cwd=str(workspace))
 
 
