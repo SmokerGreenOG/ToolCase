@@ -1,6 +1,6 @@
 ---
 name: token-efficiency
-description: "Auto-loaded token optimization — English-first, JSON modes, parallel calls, lean reads, prompt-cache structuring, tool-output caps, context auditing. Cuts token burn 40-60%."
+description: "Token optimization — English-first, JSON modes, parallel calls, lean reads, prompt-cache structuring, tool-output caps. Est. 25-40% savings (research-based, not benchmarked)."
 version: 2.0.0
 author: SmokerGreenOG
 metadata:
@@ -14,9 +14,11 @@ metadata:
       - "Anthropic Prompt Caching docs — stable-prefix ordering, cache_control placement"
 ---
 
-# Token Efficiency v2 — Research-Backed Optimizer
+# Token Efficiency v2 — Token Optimization Skill
 
-Auto-loaded every session. Techniques sourced from production-tested agent frameworks and Anthropic's prompt caching docs.
+Auto-load cost: ~2,300 tokens/session. Net savings: estimated 25-40% (NOT benchmarked — based on published research from TokenSmith, claude-context-saver, llm-token-saver-rs, and Anthropic prompt caching docs).
+
+**If token budget is tight, skip this skill.** Load manually with `/skill token-efficiency` when needed, or start session with `hermes -s token-efficiency`. The auto-load cost may outweigh savings for short sessions (<10 turns).
 
 ---
 
@@ -150,13 +152,30 @@ search_files(...) + search_files(...) + read_file(...) + terminal(...)
 
 Keep skills lean. Heavy reference material goes in `references/` files loaded on-demand. Never inline 500+ line examples in SKILL.md.
 
-## 12. COMPRESSION CONFIG (already applied)
+## 12. COMPRESSION CONFIG
 
+Apply manually (not included in ToolCase archive):
+```bash
+hermes config set compression.enabled true
+hermes config set compression.threshold 0.4
+hermes config set compression.target_ratio 0.15
 ```
-compression.enabled: true
-compression.threshold: 0.4   (compress at 40% usage)
-compression.target_ratio: 0.15
-```
+
+---
+
+## Research Sources & Savings Estimates
+
+| Technique | Source | Claimed saving | Risk |
+|-----------|--------|---------------|------|
+| English over Dutch | Tokenizer math | 25-30% fewer tokens | None |
+| Parallel tool calls | Hermes design | 15-25% fewer round-trips | None |
+| Lean read pattern | claude-context-saver | 20-40% per file read | Missing critical lines |
+| Tool output caps | TokenSmith | 10-30% per tool call | Truncated error info |
+| Selective filtering | llm-token-saver-rs | 30-60% on raw output | Stripped relevant data |
+| Prompt cache structuring | Anthropic docs | 40-80% (cache hit, Anthropic only) | DeepSeek may not cache |
+| Dynamic tool loading | TokenSmith | 20-30% tool schema tokens | Missing tool when needed |
+
+**Net estimate: 25-40%** (conservative, accounting for DeepSeek's unknown caching, ~2,300 token auto-load cost, and quality gate overhead). NOT independently benchmarked.
 
 ---
 
