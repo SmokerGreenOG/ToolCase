@@ -222,7 +222,15 @@ class ToolCaseMcpServer:
 
     def call_tool(self, spec: mcp_specs.ToolSpec, arguments: dict[str, Any]) -> dict[str, Any]:
         """Execute one tool and return its envelope (never raises)."""
-        argv, cwd_override = mcp_specs.build_command(spec, arguments)
+        try:
+            argv, cwd_override = mcp_specs.build_command(spec, arguments)
+        except Exception as exc:  # broken third-party plugin builder
+            return tc_output.build_result(
+                spec.mcp_name, None, exit_code=1, status="error",
+                summary=f"{spec.mcp_name}: command construction failed",
+                stderr=f"{type(exc).__name__}: {exc}",
+                max_items=self.max_items, max_chars=self.max_chars,
+            )
         if not argv:
             envelope = tc_output.build_result(
                 spec.mcp_name, None, exit_code=1, status="error",
@@ -232,6 +240,10 @@ class ToolCaseMcpServer:
             return envelope
         script_path = self.root / argv[0]
         cmd = [sys.executable, str(script_path), *argv[1:]]
+        if spec.script.startswith("plugin:") and self.allow_write:
+            # Plugins gate their own write operations; forward the server's
+            # write permission only when it was explicitly enabled.
+            cmd.append("--allow-write")
         if argv[0] == "improve.py":
             # Keep gateway envelopes inside the server's token budget.
             cmd.extend(["--max-items", str(self.max_items), "--max-chars", str(self.max_chars)])

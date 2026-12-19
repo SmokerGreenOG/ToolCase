@@ -503,12 +503,76 @@ def _special_specs() -> dict[str, tuple[tuple[Param, ...], Callable[[dict[str, A
     }
 
 
+def _plugin_param(raw: dict[str, Any]) -> Param:
+    enum = raw.get("enum")
+    return Param(
+        name=str(raw["name"]),
+        type=str(raw.get("type", "string")),
+        description=str(raw.get("description", "")),
+        required=bool(raw.get("required", False)),
+        enum=tuple(enum) if isinstance(enum, (list, tuple)) and enum else None,
+        minimum=raw.get("minimum") if isinstance(raw.get("minimum"), int) else None,
+        maximum=raw.get("maximum") if isinstance(raw.get("maximum"), int) else None,
+        item_type=str(raw.get("item_type", "string")),
+    )
+
+
+def _plugin_builders() -> dict[str, tuple[Callable[[dict[str, Any]], list[str]], str]]:
+    """Map plugin tool names to (command builder, internal script id)."""
+    builders: dict[str, tuple[Callable[[dict[str, Any]], list[str]], str]] = {}
+    try:
+        from .plugins import loaded_plugins, plugin_script_id
+        loaded = loaded_plugins()
+    except Exception:
+        return builders
+    for plugin in loaded.plugins:
+        for entry in plugin.entries:
+            tool_name = entry["name"]
+
+            def build(args: dict[str, Any], _plugin=plugin, _tool: str = tool_name) -> list[str]:
+                return _plugin.build_command(_tool, args)
+
+            builders[tool_name] = (build, plugin_script_id(plugin, entry))
+    return builders
+
+
 def _build_specs() -> dict[str, ToolSpec]:
     entries = {entry["name"]: entry for entry in tool_entries()}
     specials = _special_specs()
+    plugin_builders = _plugin_builders()
     result: dict[str, ToolSpec] = {}
     for name, entry in entries.items():
         mcp_name = entry.get("mcp_name") or mcp_name_for(name)
+        if str(entry.get("type", "")) == "plugin":
+            # Plugin tools come from installed distributions; without the
+            # loaded plugin module there is no command to build, so skip.
+            plugin_info = plugin_builders.get(name)
+            if plugin_info is None:
+                continue
+            builder, script_id = plugin_info
+            params = tuple(
+                _plugin_param(raw)
+                for raw in entry.get("params", [])
+                if isinstance(raw, dict) and raw.get("name")
+            )
+            result[mcp_name] = ToolSpec(
+                script=script_id,
+                mcp_name=mcp_name,
+                description=str(entry.get("description", "")),
+                params=params,
+                builder=builder,
+                read_only=bool(entry.get("read_only", False)),
+                needs_approval=bool(entry.get("needs_approval", False)),
+                risk=str(entry.get("risk", "Medium")),
+                category=str(entry.get("category", "Plugin")),
+                tool_type="plugin",
+                registry_id=None,
+                cwd_from_target=False,
+                timeout=int(entry.get("timeout", 120)),
+                json_flag=False,
+                tags=tuple(str(tag) for tag in entry.get("tags", [])),
+            )
+            continue
         base_meta = {
             "read_only": bool(entry.get("read_only")),
             "needs_approval": bool(entry.get("needs_approval")),

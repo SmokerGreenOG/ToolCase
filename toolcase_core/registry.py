@@ -51,8 +51,37 @@ def mcp_name_for(tool_name: str) -> str:
     return name or "tool"
 
 
+def _plugin_entries(existing: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Entries from installed ToolCase plugins; never shadows a built-in tool."""
+    try:
+        from .plugins import loaded_plugins
+        loaded = loaded_plugins()
+    except Exception:  # a broken plugin layer must never hide built-in tools
+        return []
+    seen_names = {str(entry.get("name", "")) for entry in existing}
+    seen_mcp = {str(entry.get("mcp_name", "")) for entry in existing}
+    extras: list[dict[str, Any]] = []
+    for entry in loaded.entries:
+        name = str(entry.get("name", ""))
+        mcp_name = str(entry.get("mcp_name") or mcp_name_for(name))
+        if not name or name in seen_names or mcp_name in seen_mcp:
+            continue
+        plugin_entry = dict(entry)
+        plugin_entry["mcp_name"] = mcp_name
+        plugin_entry["category_name"] = str(entry.get("category") or "Plugin")
+        seen_names.add(name)
+        seen_mcp.add(mcp_name)
+        extras.append(plugin_entry)
+    return extras
+
+
 def tool_entries(path: str | None = None) -> list[dict[str, Any]]:
-    """Return registry entries with category, MCP name and risk metadata added."""
+    """Return registry entries with category, MCP name and risk metadata added.
+
+    With the default configuration, tools contributed by installed plugins
+    (entry point group ``toolcase.tools``) are appended after the built-in
+    tools.  Plugin entries never replace or shadow a built-in entry.
+    """
     cfg = load_tools_config(path)
     category_by_tool: dict[str, str] = {}
     for cat in cfg.get("categories", []):
@@ -65,4 +94,6 @@ def tool_entries(path: str | None = None) -> list[dict[str, Any]]:
         entry["mcp_name"] = mcp_name_for(entry.get("name", ""))
         entry["category_name"] = category_by_tool.get(entry.get("name", ""), "")
         entries.append(entry)
+    if path is None:
+        entries.extend(_plugin_entries(entries))
     return entries
