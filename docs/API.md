@@ -1,6 +1,6 @@
 # ToolCase API Reference
 
-> Generated from `tools_config.json` for ToolCase 5.6.0.
+> Generated from `tools_config.json` for ToolCase 5.7.0.
 > Regenerate with `python improve.py --generate-docs docs/API.md`.
 
 Generated: 2026-07-06T13:22:27+00:00

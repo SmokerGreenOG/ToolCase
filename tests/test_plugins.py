@@ -1,4 +1,4 @@
-"""Tests for the optional ToolCase plugin interface (5.6.0).
+"""Tests for the optional ToolCase plugin interface (5.7.0).
 
 Plugins are discovered through the ``toolcase.tools`` entry point group.  No
 plugin has to be installed to run these tests: entry points are injected and

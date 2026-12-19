@@ -2,7 +2,7 @@
 
 All notable changes to ToolCase are documented in this file.
 
-## [Unreleased]
+## [5.7.0] — 2026-12-19
 
 ### Added
 

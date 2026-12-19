@@ -487,7 +487,7 @@ Voorbeelden:
     parser.add_argument("--recursive", "-r", action="store_true", help="Recursief door directories (default: aan)")
     parser.add_argument("--no-recursive", action="store_true", help="Alleen top-level .py bestanden scannen")
     parser.add_argument("--verbose", "-v", action="store_true", help="Uitgebreide uitvoer")
-    parser.add_argument("--version", action="version", version="improve.py v5.6.0")
+    parser.add_argument("--version", action="version", version="improve.py v5.7.0")
     parser.add_argument(
         "--list-tools", action="store_true", help="Toon alle beschikbare tools in de ToolCase"
     )
@@ -1227,7 +1227,7 @@ Voorbeelden:
 
     # ── Analyse modus ─────────────────────────────────────
     if not json_mode:
-        print(t("code_improvement_tool", lang=lang, VERSION="5.6.0"))
+        print(t("code_improvement_tool", lang=lang, VERSION="5.7.0"))
         print(f"{'=' * 60}")
 
     if args.code:

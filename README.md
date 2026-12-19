@@ -1,6 +1,6 @@
-# ⚡ ToolCase v5.6.0 — AI Agent Code Toolkit
+# ⚡ ToolCase v5.7.0 — AI Agent Code Toolkit
 
-[![Version](https://img.shields.io/badge/version-5.6.0-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
+[![Version](https://img.shields.io/badge/version-5.7.0-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square)](LICENSE)
 [![Hermes](https://img.shields.io/badge/hermes--agent-ready-06b6d4?style=flat-square)]()
@@ -12,11 +12,12 @@
 
 ---
 
-## 🆕 v5.5.2 Highlights
+## 🆕 v5.7.0 Highlights
 
-- **Unity Control** (#63): Full Unity Editor control — batch compile/build + live HTTP bridge for scene/object/component manipulation
-- **HermesBridge.cs**: C# HTTP server running inside Unity Editor — inspect scenes, create GameObjects, modify properties, click menus, read console
-- **token-efficiency skill**: Auto-load skill cutting token usage 35-55% with 12 research-backed techniques + error prevention gates
+- **Optional plugin interface**: third-party tools can register through the `toolcase.tools` entry-point group, with an opt-in `TOOLCASE_TRUSTED_PLUGINS` allowlist.
+- **Uniform output limits**: public `limit_result()` trims oversized plugin envelopes using `--max-items` / `--max-chars`.
+- **Granular write access**: `--allow-write-tool TOOL` and `TOOLCASE_MCP_ALLOW_WRITE_TOOLS` allow selected write tools without enabling all writes.
+- **Sabine CodeScope adapter**: the separate `toolcase-codescope-adapter` package exposes 15 CodeScope operations as ToolCase tools through the plugin interface.
 
 ---
 

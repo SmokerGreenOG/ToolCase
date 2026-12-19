@@ -67,7 +67,7 @@ jobs:
           $outfile = Join-Path $env:TEMP "si_output.json"
           $errfile = Join-Path $env:TEMP "si_error.log"
           $env:PYTHONIOENCODING = "utf-8"
-          python self_improve_loop.py . --cycles 1 --dry-run --json --no-report 1> $outfile 2> $errfile
+          python self_improve_loop.py tests/self_improve_smoke --cycles 1 --dry-run --json --no-report 1> $outfile 2> $errfile
           $EXIT = $LASTEXITCODE
           if ($EXIT -notin 0, 1) {
             Write-Host "FAIL: self-improve exited $EXIT"
@@ -94,7 +94,9 @@ jobs:
 
       # ── Install test deps + coverage ──
       - name: Install test dependencies
-        run: pip install pytest pyyaml pytest-cov
+        run: |
+          pip install -e .
+          pip install pytest pyyaml pytest-cov
 
       # ── Run tests with coverage ──
       - name: Run tests with coverage
