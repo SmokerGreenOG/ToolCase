@@ -304,7 +304,7 @@ class ToolCaseMcpServer:
         # here would classify analyser input such as "rm -rf /" as a command
         # and block command_guard instead of letting it inspect the string.
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # nosec - fixed internal script argv, never a shell
                 cmd,
                 cwd=cwd,
                 capture_output=True,

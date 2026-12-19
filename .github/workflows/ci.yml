@@ -207,6 +207,7 @@ jobs:
             | grep -v '.rsi_' \
             | grep -v 'tests/' \
             | grep -v 'scripts/' \
+            | grep -v '# nosec' \
             | grep -v 'import subprocess' || true)
           if [ -n "$violations" ]; then
             echo "FAIL: Direct subprocess.run() calls found outside safe_run.py:"

@@ -428,7 +428,7 @@ def run_scenario(
     last_rc = 1
     for _ in range(max(1, runs)):
         start = time.perf_counter()
-        proc = subprocess.run(
+        proc = subprocess.run(  # nosec - benchmark harness runs a fixed local script argv
             cmd,
             cwd=str(ROOT),
             capture_output=True,

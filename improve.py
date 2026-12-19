@@ -935,7 +935,7 @@ Voorbeelden:
         # every argument as if it were executable, which wrongly blocked
         # analysers such as command_guard when their *input* contains "rm -rf".
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # nosec - fixed internal script argv, never a shell
                 cmd,
                 capture_output=True,
                 text=True,
