@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---|---|
-| 5.6.x | Yes |
+| 5.7.x | Yes |
 | Older versions | No |
 
 ## Reporting a vulnerability

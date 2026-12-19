@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-safe_delete.py — Central safe file/directory deletion for ToolCase v5.6.0.
+safe_delete.py — Central safe file/directory deletion for ToolCase v5.7.0.
 
 Enforces:
   1. Resolved-path containment — target must be within workspace

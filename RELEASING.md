@@ -1,4 +1,4 @@
-# ToolCase v5.6.0 — Release Procedure
+# ToolCase v5.7.0 — Release Procedure
 
 ## Prerequisites
 
@@ -47,9 +47,9 @@ pip check
 ### 4. Tag and push
 
 ```bash
-git tag -a v5.6.0 -m "ToolCase v5.6.0"
+git tag -a v5.7.0 -m "ToolCase v5.7.0"
 git push origin master
-git push origin v5.6.0
+git push origin v5.7.0
 ```
 
 ### 5. Post-tag verification
@@ -63,20 +63,20 @@ python release_readiness.py
 ### 6. Create GitHub Release
 
 - Go to https://github.com/SmokerGreenOG/ToolCase/releases
-- Create release from tag `v5.6.0`
-- Attach `dist/toolcase-5.6.0.tar.gz` and `dist/toolcase-5.6.0-py3-none-any.whl`
+- Create release from tag `v5.7.0`
+- Attach `dist/toolcase-5.7.0.tar.gz` and `dist/toolcase-5.7.0-py3-none-any.whl`
 - Generate SHA-256 checksums:
   ```bash
-  sha256sum dist/toolcase-5.6.0.tar.gz dist/toolcase-5.6.0-py3-none-any.whl
+  sha256sum dist/toolcase-5.7.0.tar.gz dist/toolcase-5.7.0-py3-none-any.whl
   ```
 
 ## Version Bump Checklist
 
 After release, bump version in:
-- `pyproject.toml` → `version = "5.6.0.dev0"`
-- `manifest.json` → `"version": "5.6.0.dev0"`
-- `tools_config.json` → `"__meta": {"version": "5.6.0.dev0"}`
-- `improve.py` → `version="improve.py v5.6.0.dev0"`
+- `pyproject.toml` → `version = "5.7.0.dev0"`
+- `manifest.json` → `"version": "5.7.0.dev0"`
+- `tools_config.json` → `"__meta": {"version": "5.7.0.dev0"}`
+- `improve.py` → `version="improve.py v5.7.0.dev0"`
 - `README.md` → badge version
 - `CHANGELOG.md` → add new version heading
 - `SKILL.md` → version references

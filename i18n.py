@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-i18n.py — Central translation module for ToolCase v5.6.0.
+i18n.py — Central translation module for ToolCase v5.7.0.
 
 Provides gettext-like functionality for English, Dutch, and German.
 
