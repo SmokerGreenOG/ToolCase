@@ -714,7 +714,7 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
 
-    base = Path.cwd()
+    base = Path.cwd().resolve()
 
     # Validate snapshot_id format where applicable
     if hasattr(args, "snapshot_id"):
