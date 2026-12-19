@@ -86,5 +86,5 @@ def test_tool_count_matches_registry():
     mf_tools = manifest.get("tools", [])
     cf_tools = config.get("tools", [])
 
-    assert len(mf_tools) == 62, f"manifest.json has {len(mf_tools)} tools, expected 62"
-    assert len(cf_tools) == 62, f"tools_config.json has {len(cf_tools)} tools, expected 62"
+    assert len(mf_tools) == 63, f"manifest.json has {len(mf_tools)} tools, expected 63"
+    assert len(cf_tools) == 63, f"tools_config.json has {len(cf_tools)} tools, expected 63"

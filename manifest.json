@@ -1,8 +1,8 @@
 {
   "name": "toolcase-self-improve",
-  "version": "5.5.2",
+  "version": "5.5.4",
   "author": "SmokerGreenOG",
-  "description": "ToolCase v5.5.2 — 63 tools, Unity Editor Bridge, Token Efficiency, APK Reverse Suite, RSI v2.0, 10 safety rules",
+  "description": "ToolCase v5.5.4 — 63 tools, Unity Editor Bridge, Token Efficiency, APK Reverse Suite, RSI v2.0, 10 safety rules",
   "hermes": {
     "skill_type": "workflow",
     "tags": [
@@ -28,7 +28,7 @@
       "improve": {
         "script": "improve.py",
         "command": "python improve.py <file> [--list-tools] [--lang en|nl|de]",
-        "description": "Main orchestrator — 62 registered tools"
+        "description": "Main orchestrator — 63 registered tools"
       }
     },
     "safety_rules": [
@@ -435,7 +435,7 @@
       "script": "license_checker.py",
       "type": "Validate",
       "risk": "Low",
-      "desc": "Validate maker attribution and protection imports"
+      "desc": "Validate MIT LICENSE notice and report maker attribution"
     },
     {
       "id": 50,

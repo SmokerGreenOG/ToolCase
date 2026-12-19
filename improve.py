@@ -49,7 +49,7 @@ Gebruik:
     python improve.py --self-improve --target . --dry-run
 
   Extra:
-    python improve.py --list-tools               # Toon alle 62 tools
+    python improve.py --list-tools               # Toon alle 63 tools
     python improve.py --json-config              # Output tool config als JSON
     python improve.py --verify-install           # Controleer installatie
 
@@ -469,7 +469,7 @@ Voorbeelden:
   python improve.py src/ --recursive             # Hele directory
   python improve.py --code "def foo(): pass"     # Code snippet
   python improve.py --core-scan src/             # Draai core read-only tools
-  python improve.py --list-tools                 # Toon alle 62 tools
+  python improve.py --list-tools                 # Toon alle 63 tools
   python improve.py --json-config                # Output tool config als JSON
   python improve.py --verify-install             # Controleer installatie
   python improve.py --generate-docs docs/API.md  # Genereer API-documentatie
@@ -480,7 +480,7 @@ Voorbeelden:
     parser.add_argument("--recursive", "-r", action="store_true", help="Recursief door directories (default: aan)")
     parser.add_argument("--no-recursive", action="store_true", help="Alleen top-level .py bestanden scannen")
     parser.add_argument("--verbose", "-v", action="store_true", help="Uitgebreide uitvoer")
-    parser.add_argument("--version", action="version", version="improve.py v5.5.0")
+    parser.add_argument("--version", action="version", version="improve.py v5.5.4")
     parser.add_argument(
         "--list-tools", action="store_true", help="Toon alle beschikbare tools in de ToolCase"
     )

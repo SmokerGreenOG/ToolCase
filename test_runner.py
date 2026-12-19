@@ -296,15 +296,16 @@ def run_tests(workdir: Path, runner: str, test_files: list[dict], verbose: bool 
             if runner == "pytest" and ("no module named pytest" in stderr_lower
                                        or "no module named" in stderr_lower):
                 return {
-                    "success": True,  # Not a real failure — pytest missing
+                    "success": False,
+                    "not_run": True,  # pytest missing — tests were NOT executed
                     "runner": runner,
-                    "passed": len(test_files),
+                    "passed": 0,
                     "failed": 0,
                     "skipped": 0,
                     "errors": 0,
                     "duration": duration,
-                    "exit_code": 0,
-                    "stdout": f"pytest not installed — {len(test_files)} test files found (skipped)",
+                    "exit_code": 2,
+                    "stdout": f"pytest not installed — {len(test_files)} test files found (not run)",
                     "stderr": "",
                 }
 
@@ -392,7 +393,9 @@ def print_test_report(test_info: list[dict], results: dict = None, dry_run: bool
     if results:
         print()
         print(f" ── Test Results ({results['runner']}) ──")
-        if results["success"]:
+        if results.get("not_run"):
+            print(f"   ⚠  TESTS NOT RUN")
+        elif results["success"]:
             print(f"   ✅ ALL TESTS PASSED")
         else:
             print(f"   ❌ TESTS FAILED")
@@ -482,6 +485,8 @@ Examples:
     else:
         print_test_report(test_info, results)
 
+    if results and results.get("not_run"):
+        sys.exit(2)
     if results and not results["success"]:
         # unittest with 0/0/0 means tests were discovered but not executable
         if (results.get("runner") == "unittest"

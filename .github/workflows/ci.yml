@@ -100,17 +100,14 @@ jobs:
       - name: Run tests with coverage
         run: >-
           python -m pytest tests/ -v --tb=short
-          --cov=toolcase_core.console
-          --cov=toolcase_core.docs_generator
-          --cov=safe_run
-          --cov=safe_delete
-          --cov=security_scan
-          --cov=apk_reverse_suite.core.engine
-          --cov=apk_reverse_suite.core.report
-          --cov=apk_reverse_suite.core.scanner
-          --cov=apk_reverse_suite.core.utils
-          --cov-branch --cov-report=term-missing --cov-fail-under=65
+          --cov=. --cov-config=.coveragerc
+          --cov-branch --cov-report=term-missing
+          --cov-report=json:coverage.json --cov-fail-under=0
           --ignore=tests/fixtures
+
+      # ── Coverage policy: all production modules measured + security floors ──
+      - name: Check coverage policy
+        run: python scripts/check_coverage.py coverage.json
 
       # ── Build wheel + sdist ──
       - name: Install build deps

@@ -1,4 +1,4 @@
-"""Tests for _protect.py — Maker attribution protection."""
+"""Tests for _protect.py — maker attribution constant under MIT."""
 
 import sys
 import os
@@ -9,7 +9,7 @@ import unittest
 
 
 class TestProtect(unittest.TestCase):
-    """Test maker protection module."""
+    """Test the attribution constant module."""
 
     def test_maker_exported(self) -> None:
         """MAKER should be exported from _protect."""
@@ -23,20 +23,17 @@ class TestProtect(unittest.TestCase):
         try:
             import _protect
 
-            # Re-import to verify it works
             self.assertIsNotNone(_protect)
         except Exception as e:
             self.fail(f"_protect import failed: {e}")
 
-    def test_sha256_hash_is_consistent(self) -> None:
-        """The SHA256 hash should match 'SmokerGreenOG'."""
-        import _protect as p
-        import hashlib
+    def test_no_tamper_enforcement(self) -> None:
+        """MIT allows modification: the module must not enforce a hash or exit."""
+        import _protect
 
-        expected_hash = hashlib.sha256(b"SmokerGreenOG").hexdigest()
-        # We can't check _EXPECTED_HASH directly (it's private),
-        # but we can verify the maker string hasn't changed
-        self.assertEqual(p.MAKER, "SmokerGreenOG")
+        self.assertFalse(hasattr(_protect, "_EXPECTED_HASH"))
+        self.assertFalse(hasattr(_protect, "sys"))
+        self.assertEqual(_protect.__all__, ["MAKER"])
 
 
 if __name__ == "__main__":

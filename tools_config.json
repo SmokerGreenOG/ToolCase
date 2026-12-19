@@ -1,9 +1,9 @@
 {
   "__meta": {
-    "version": "5.5.2",
+    "version": "5.5.4",
     "maker": "SmokerGreenOG",
-    "description": "ToolCase v5.5.2 — Code Improvement Toolkit configuratie",
-    "last_updated": "2026-07-06"
+    "description": "ToolCase v5.5.4 — Code Improvement Toolkit configuratie",
+    "last_updated": "2026-12-19"
   },
   "categories": [
     {
@@ -906,7 +906,7 @@
         "Compliance",
         "Read-only"
       ],
-      "description": "Controleert maker-attributie en beschermingsimports",
+      "description": "Controleert MIT-licentietekst en rapporteert maker-attributie",
       "command": "python license_checker.py [--json]",
       "read_only": true,
       "needs_approval": false

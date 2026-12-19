@@ -4,21 +4,32 @@
 // Start: HermesBridge > Start Server (Window menu)
 // Port: 9876 (configurable)
 //
+// Security model:
+//   - listens on localhost only and rejects non-loopback clients / foreign Host headers
+//   - every request needs the session header  X-Hermes-Bridge-Token
+//   - on Start two random session tokens are written to <project>/Library/HermesBridge.token
+//       read=<token>   → GET endpoints only
+//       write=<token>  → GET + mutating endpoints
+//     and the file is restricted to the current user (icacls on Windows, chmod 600 elsewhere)
+//   - wrong/missing token → 401, read token on a write endpoint → 403,
+//     wrong HTTP method → 405, invalid body → 400, oversized body → 413
+//   - file names and folders are validated and must resolve inside Assets/
+//
 // Endpoints:
-//   GET  /ping              → health check
-//   GET  /scene/hierarchy   → full scene tree with components
-//   GET  /scene/active      → active scene name + path
-//   GET  /gameobject?name=X → find game object by name
-//   GET  /gameobject?path=X → find by hierarchy path
-//   POST /gameobject/create → create new game object
-//   POST /component/add     → add component to game object
-//   PATCH /property/set     → set component property value
-//   GET  /console           → read recent console messages
-//   POST /compile           → trigger script recompilation
-//   POST /menu/click        → execute a menu item by path
-//   GET  /assets/list       → list assets in a folder
-//   POST /asset/create      → create script/material/prefab
-//   GET  /project/info      → project metadata
+//   GET   /ping              → health check                       (read)
+//   GET   /scene/hierarchy   → full scene tree with components    (read)
+//   GET   /scene/active      → active scene name + path           (read)
+//   GET   /gameobject?name=X → find game object by name           (read)
+//   GET   /gameobject?path=X → find by hierarchy path             (read)
+//   POST  /gameobject/create → create new game object             (write)
+//   POST  /component/add     → add component to game object       (write)
+//   PATCH /property/set      → set component property value       (write)
+//   GET   /console           → read recent console messages       (read)
+//   POST  /compile           → trigger script recompilation       (write)
+//   POST  /menu/click        → execute a menu item by path        (write)
+//   GET   /assets/list       → list assets in a folder            (read)
+//   POST  /asset/create      → create script/material/prefab      (write)
+//   GET   /project/info      → project metadata                   (read)
 
 #if UNITY_EDITOR
 using System;
@@ -27,6 +38,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -65,6 +77,41 @@ public static class HermesBridge
     private static int _port = 9876;
     private static readonly List<string> _consoleLog = new(200);
 
+    // Session auth
+    private static string _readToken;
+    private static string _writeToken;
+    private const string TokenHeader = "X-Hermes-Bridge-Token";
+    private const string TokenFileRelative = "Library/HermesBridge.token";
+    private const int MaxBodyBytes = 1024 * 1024;   // 1 MiB
+    private const int MaxNameLength = 128;
+    private const int MaxMenuPathLength = 200;
+
+    private enum BridgePermission { Read, Write }
+
+    private struct Route
+    {
+        public string Method;
+        public BridgePermission Permission;
+        public bool NeedsBody;
+    }
+
+    private static readonly Dictionary<string, Route> Routes = new Dictionary<string, Route>
+    {
+        ["ping"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+        ["scene/hierarchy"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+        ["scene/active"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+        ["gameobject"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+        ["gameobject/create"] = new Route { Method = "POST", Permission = BridgePermission.Write, NeedsBody = true },
+        ["component/add"] = new Route { Method = "POST", Permission = BridgePermission.Write, NeedsBody = true },
+        ["property/set"] = new Route { Method = "PATCH", Permission = BridgePermission.Write, NeedsBody = true },
+        ["console"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+        ["compile"] = new Route { Method = "POST", Permission = BridgePermission.Write },
+        ["menu/click"] = new Route { Method = "POST", Permission = BridgePermission.Write, NeedsBody = true },
+        ["assets/list"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+        ["asset/create"] = new Route { Method = "POST", Permission = BridgePermission.Write, NeedsBody = true },
+        ["project/info"] = new Route { Method = "GET", Permission = BridgePermission.Read },
+    };
+
     private const string MenuPath = "Window/Hermes Bridge/";
 
     // =========================================================================
@@ -86,8 +133,178 @@ public static class HermesBridge
     [MenuItem(MenuPath + "Show Status", false, 10)]
     public static void ShowStatus()
     {
-        var status = _running ? $"✅ Running on http://localhost:{_port}" : "⏹ Stopped";
+        var status = _running
+            ? $"✅ Running on http://localhost:{_port}\nToken file: {GetTokenFilePath()}"
+            : "⏹ Stopped";
         EditorUtility.DisplayDialog("Hermes Bridge", status, "OK");
+    }
+
+    // =========================================================================
+    // Session authentication
+    // =========================================================================
+
+    private static string GetProjectRoot() =>
+        Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+
+    private static string GetTokenFilePath() =>
+        Path.Combine(GetProjectRoot(), TokenFileRelative.Replace('/', Path.DirectorySeparatorChar));
+
+    private static string GenerateToken()
+    {
+        var bytes = new byte[32];
+        using (var rng = RandomNumberGenerator.Create())
+            rng.GetBytes(bytes);
+        var sb = new StringBuilder(bytes.Length * 2);
+        foreach (var b in bytes)
+            sb.Append(b.ToString("x2"));
+        return sb.ToString();
+    }
+
+    /// <summary>Issue fresh read/write session tokens and publish them to Library/HermesBridge.token.</summary>
+    private static void IssueSessionTokens()
+    {
+        _readToken = GenerateToken();
+        _writeToken = GenerateToken();
+        try
+        {
+            var tokenPath = GetTokenFilePath();
+            Directory.CreateDirectory(Path.GetDirectoryName(tokenPath));
+            File.WriteAllText(tokenPath,
+                "read=" + _readToken + "\n" + "write=" + _writeToken + "\n",
+                new UTF8Encoding(false));
+            RestrictTokenFilePermissions(tokenPath);
+            Debug.Log($"[HermesBridge] 🔑 Session tokens written to {tokenPath}");
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError($"[HermesBridge] Could not write token file: {ex.Message}. " +
+                           "Clients must pass the token explicitly.");
+        }
+    }
+
+    /// <summary>Clear tokens and remove the token file so a stopped bridge leaves no usable credential.</summary>
+    private static void RevokeSessionTokens()
+    {
+        _readToken = null;
+        _writeToken = null;
+        try { File.Delete(GetTokenFilePath()); } catch { }
+    }
+
+    /// <summary>
+    /// Restrict the token file to the current user only.
+    /// Windows: remove inherited ACEs and grant only the current user full control.
+    /// macOS/Linux: chmod 600. Failures are logged, never fatal.
+    /// </summary>
+    private static void RestrictTokenFilePermissions(string path)
+    {
+        try
+        {
+            if (Path.DirectorySeparatorChar == '\\')
+            {
+                string user = Environment.UserDomainName + "\\" + Environment.UserName;
+                RunPermissionTool("icacls", $"\"{path}\" /inheritance:r /grant:r \"{user}:F\"");
+            }
+            else
+            {
+                RunPermissionTool("chmod", $"600 \"{path}\"");
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[HermesBridge] Could not restrict token file permissions: {ex.Message}");
+        }
+    }
+
+    private static void RunPermissionTool(string fileName, string arguments)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = fileName,
+            Arguments = arguments,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using (var proc = System.Diagnostics.Process.Start(psi))
+        {
+            if (proc == null) throw new InvalidOperationException(fileName + " could not be started");
+            if (!proc.WaitForExit(5000))
+            {
+                try { proc.Kill(); } catch { }
+                throw new TimeoutException(fileName + " timed out");
+            }
+            if (proc.ExitCode != 0)
+            {
+                string err = proc.StandardError.ReadToEnd().Trim();
+                throw new InvalidOperationException($"{fileName} exit {proc.ExitCode}: {err}");
+            }
+        }
+    }
+
+    private static bool TokenEquals(string a, string b)
+    {
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        var ba = Encoding.UTF8.GetBytes(a);
+        var bb = Encoding.UTF8.GetBytes(b);
+        if (ba.Length != bb.Length) return false;
+        int diff = 0;
+        for (int i = 0; i < ba.Length; i++) diff |= ba[i] ^ bb[i];
+        return diff == 0;
+    }
+
+    /// <summary>0 = allowed, 401 = unauthenticated, 403 = authenticated but lacking rights.</summary>
+    private static int CheckAuth(HttpListenerRequest req, BridgePermission required)
+    {
+        if (string.IsNullOrEmpty(_writeToken) || string.IsNullOrEmpty(_readToken)) return 401;
+        var presented = req.Headers[TokenHeader];
+        if (string.IsNullOrEmpty(presented)) return 401;
+        bool isWrite = TokenEquals(presented, _writeToken);
+        bool isRead = TokenEquals(presented, _readToken);
+        if (!isWrite && !isRead) return 401;
+        if (required == BridgePermission.Write && !isWrite) return 403;
+        return 0;
+    }
+
+    private static bool IsLocalRequest(HttpListenerRequest req)
+    {
+        var remote = req.RemoteEndPoint?.Address;
+        if (remote == null || !IPAddress.IsLoopback(remote)) return false;
+        var host = req.Url?.Host ?? "";
+        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host == "127.0.0.1"
+            || host == "::1";
+    }
+
+    private static void WriteResponse(HttpListenerContext context, int statusCode,
+                                      BridgeResponse response, long elapsedMs)
+    {
+        try
+        {
+            context.Response.StatusCode = statusCode;
+            var json = JsonUtility.ToJson(response, true);
+            var buffer = Encoding.UTF8.GetBytes(json);
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.ContentLength64 = buffer.Length;
+            context.Response.Headers.Add("X-Elapsed-Ms", elapsedMs.ToString());
+            context.Response.OutputStream.Write(buffer, 0, buffer.Length);
+            context.Response.OutputStream.Close();
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning($"[HermesBridge] Failed to write response: {ex.Message}");
+        }
+    }
+
+    private static void SendError(HttpListenerContext context, int statusCode, string message, long elapsedMs)
+    {
+        var response = new BridgeResponse
+        {
+            success = false,
+            error = message,
+            timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        };
+        WriteResponse(context, statusCode, response, elapsedMs);
     }
 
     // =========================================================================
@@ -98,6 +315,8 @@ public static class HermesBridge
     {
         if (_running) return;
         _port = port;
+
+        IssueSessionTokens();
 
         try
         {
@@ -111,6 +330,7 @@ public static class HermesBridge
             Debug.LogError($"[HermesBridge] Cannot start on port {_port}: {ex.Message}");
             EditorUtility.DisplayDialog("Hermes Bridge Error",
                 $"Cannot listen on port {_port}.\n\nRun as admin or change port:\n  HermesBridge.SetPort(9877);", "OK");
+            RevokeSessionTokens();
             return;
         }
 
@@ -132,6 +352,8 @@ public static class HermesBridge
 
         try { _listener?.Stop(); } catch { }
         try { _listener?.Close(); } catch { }
+
+        RevokeSessionTokens();
 
         Application.logMessageReceived -= OnLogMessage;
         EditorApplication.update -= OnEditorUpdate;
@@ -203,16 +425,73 @@ public static class HermesBridge
         try
         {
             var req = context.Request;
-            var path = req.Url.AbsolutePath.Trim('/');
+            var path = (req.Url.AbsolutePath ?? "/").Trim('/');
             var method = req.HttpMethod;
 
-            // Parse JSON body for POST/PATCH
-            BridgeRequest body = null;
-            if ((method == "POST" || method == "PATCH") && req.HasEntityBody)
+            if (!IsLocalRequest(req))
             {
-                using var reader = new StreamReader(req.InputStream, req.ContentEncoding);
-                var json = reader.ReadToEnd();
-                try { body = JsonUtility.FromJson<BridgeRequest>(json); } catch { }
+                sw.Stop();
+                SendError(context, 403, "Local requests only.", sw.ElapsedMilliseconds);
+                return;
+            }
+
+            if (!Routes.TryGetValue(path, out var route))
+            {
+                sw.Stop();
+                SendError(context, 404, $"Unknown endpoint: {method} /{path}", sw.ElapsedMilliseconds);
+                return;
+            }
+
+            int authStatus = CheckAuth(req, route.Permission);
+            if (authStatus != 0)
+            {
+                sw.Stop();
+                SendError(context, authStatus,
+                    authStatus == 401
+                        ? $"Missing or invalid {TokenHeader} header."
+                        : "Read token cannot call a write endpoint.",
+                    sw.ElapsedMilliseconds);
+                return;
+            }
+
+            if (!string.Equals(method, route.Method, StringComparison.OrdinalIgnoreCase))
+            {
+                sw.Stop();
+                SendError(context, 405, $"Method {method} not allowed for /{path}; use {route.Method}.",
+                    sw.ElapsedMilliseconds);
+                return;
+            }
+
+            if (req.ContentLength64 > MaxBodyBytes)
+            {
+                sw.Stop();
+                SendError(context, 413, $"Request body exceeds {MaxBodyBytes} bytes.", sw.ElapsedMilliseconds);
+                return;
+            }
+
+            // Parse JSON body for endpoints that need one
+            BridgeRequest body = null;
+            if (route.NeedsBody)
+            {
+                string json = null;
+                if (req.HasEntityBody)
+                {
+                    using var reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8);
+                    json = reader.ReadToEnd();
+                }
+                if (string.IsNullOrWhiteSpace(json) || json.Length > MaxBodyBytes)
+                {
+                    sw.Stop();
+                    SendError(context, 400, "A JSON body is required.", sw.ElapsedMilliseconds);
+                    return;
+                }
+                try { body = JsonUtility.FromJson<BridgeRequest>(json); } catch { body = null; }
+                if (body == null)
+                {
+                    sw.Stop();
+                    SendError(context, 400, "Invalid JSON body.", sw.ElapsedMilliseconds);
+                    return;
+                }
             }
 
             // Parse query params
@@ -251,15 +530,15 @@ public static class HermesBridge
                     }
                     break;
 
-                case "gameobject/create" when body != null:
+                case "gameobject/create":
                     response = CreateGameObject(body, response);
                     break;
 
-                case "component/add" when body != null:
+                case "component/add":
                     response = AddComponent(body, response);
                     break;
 
-                case "property/set" when body != null:
+                case "property/set":
                     response = SetProperty(body, response);
                     break;
 
@@ -274,7 +553,7 @@ public static class HermesBridge
                     response.data = new { message = "Compilation triggered (Ctrl+R / Assets > Refresh)" };
                     break;
 
-                case "menu/click" when body != null:
+                case "menu/click":
                     response = ExecuteMenu(body, response);
                     break;
 
@@ -283,7 +562,7 @@ public static class HermesBridge
                     response.data = ListAssets(query["folder"] ?? "Assets");
                     break;
 
-                case "asset/create" when body != null:
+                case "asset/create":
                     response = CreateAsset(body, response);
                     break;
 
@@ -306,13 +585,7 @@ public static class HermesBridge
 
         // Send response
         sw.Stop();
-        var json = JsonUtility.ToJson(response, true);
-        var buffer = Encoding.UTF8.GetBytes(json);
-        context.Response.ContentType = "application/json; charset=utf-8";
-        context.Response.ContentLength64 = buffer.Length;
-        context.Response.Headers.Add("X-Elapsed-Ms", sw.ElapsedMilliseconds.ToString());
-        context.Response.OutputStream.Write(buffer, 0, buffer.Length);
-        context.Response.OutputStream.Close();
+        WriteResponse(context, 200, response, sw.ElapsedMilliseconds);
     }
 
     // =========================================================================
@@ -419,7 +692,14 @@ public static class HermesBridge
 
     private static BridgeResponse CreateGameObject(BridgeRequest body, BridgeResponse resp)
     {
-        var go = new GameObject(body.name ?? "New GameObject");
+        var goName = string.IsNullOrEmpty(body.name) ? "New GameObject" : body.name;
+        if (goName.Length > MaxNameLength || goName.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+        {
+            resp.success = false;
+            resp.error = $"name exceeds {MaxNameLength} characters or contains a line break";
+            return resp;
+        }
+        var go = new GameObject(goName);
 
         if (!string.IsNullOrEmpty(body.path))
         {
@@ -514,6 +794,12 @@ public static class HermesBridge
         var changed = new List<string>();
         if (body.properties != null)
         {
+            if (body.properties.Count > 200)
+            {
+                resp.success = false;
+                resp.error = "Too many properties (max 200 per request)";
+                return resp;
+            }
             foreach (var kv in body.properties)
             {
                 try
@@ -577,6 +863,12 @@ public static class HermesBridge
             resp.error = "menuPath is required";
             return resp;
         }
+        if (body.menuPath.Length > MaxMenuPathLength || body.menuPath.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+        {
+            resp.success = false;
+            resp.error = $"menuPath exceeds {MaxMenuPathLength} characters or contains a line break";
+            return resp;
+        }
 
         var executed = EditorApplication.ExecuteMenuItem(body.menuPath);
         resp.success = executed;
@@ -592,14 +884,16 @@ public static class HermesBridge
 
     private static object ListAssets(string folder)
     {
-        if (!folder.StartsWith("Assets"))
-            folder = "Assets/" + folder.TrimStart('/');
+        if (!TryResolveAssetFolder(folder, out var fullFolder, out var displayFolder, out var error))
+            return new { error, files = Array.Empty<string>() };
 
-        if (!Directory.Exists(folder))
-            return new { error = $"Folder not found: {folder}", files = Array.Empty<string>() };
+        if (!Directory.Exists(fullFolder))
+            return new { error = $"Folder not found: {displayFolder}", files = Array.Empty<string>() };
 
-        var files = Directory.GetFiles(folder, "*.*", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith(".meta"))
+        var assetsRoot = Path.GetFullPath(Application.dataPath);
+        var files = Directory.GetFiles(fullFolder, "*.*", SearchOption.AllDirectories)
+            // never list anything that resolves outside Assets/
+            .Where(f => !f.EndsWith(".meta") && f.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase))
             .Select(f => new
             {
                 path = f.Replace("\\", "/"),
@@ -610,56 +904,102 @@ public static class HermesBridge
             .Take(200)
             .ToList();
 
-        return new { folder, count = files.Count, files };
+        return new { folder = displayFolder, count = files.Count, files };
     }
 
     private static BridgeResponse CreateAsset(BridgeRequest body, BridgeResponse resp)
     {
-        var folder = body.folder ?? "Assets";
-        if (!folder.StartsWith("Assets")) folder = "Assets/" + folder.TrimStart('/');
+        var type = (body.type ?? "").ToLowerInvariant();
+        if (type != "script" && type != "material" && type != "prefab" && type != "folder")
+        {
+            resp.success = false;
+            resp.error = $"Unknown asset type: {body.type}. Use: script, material, prefab, folder";
+            return resp;
+        }
 
-        if (!Directory.Exists(folder))
-            Directory.CreateDirectory(folder);
+        if (!IsSafeAssetName(body.name, out var nameError))
+        {
+            resp.success = false;
+            resp.error = nameError;
+            return resp;
+        }
 
-        switch (body.type?.ToLower())
+        if (!TryResolveAssetFolder(body.folder, out var fullFolder, out var displayFolder, out var folderError))
+        {
+            resp.success = false;
+            resp.error = folderError;
+            return resp;
+        }
+
+        Directory.CreateDirectory(fullFolder);
+
+        switch (type)
         {
             case "script":
-                var scriptPath = $"{folder}/{body.name ?? "NewScript"}.cs";
-                var scriptContent = body.template ?? GetDefaultScriptTemplate(body.name ?? "NewScript");
-                File.WriteAllText(scriptPath, scriptContent, Encoding.UTF8);
+                if (!IsValidTypeName(body.name))
+                {
+                    resp.success = false;
+                    resp.error = "script name must be a valid C# class name";
+                    return resp;
+                }
+                var scriptRelPath = $"{displayFolder}/{body.name}.cs";
+                var scriptFullPath = Path.Combine(fullFolder, body.name + ".cs");
+                if (File.Exists(scriptFullPath))
+                {
+                    resp.success = false;
+                    resp.error = $"Asset already exists: {scriptRelPath}";
+                    return resp;
+                }
+                var scriptContent = body.template ?? GetDefaultScriptTemplate(body.name);
+                File.WriteAllText(scriptFullPath, scriptContent, new UTF8Encoding(false));
                 AssetDatabase.Refresh();
                 resp.success = true;
-                resp.data = new { path = scriptPath, type = "script" };
+                resp.data = new { path = scriptRelPath, type = "script" };
                 break;
 
             case "material":
-                var mat = new Material(Shader.Find(body.template ?? "Standard"));
-                var matPath = $"{folder}/{body.name ?? "NewMaterial"}.mat";
-                AssetDatabase.CreateAsset(mat, matPath);
+                var matRelPath = $"{displayFolder}/{body.name}.mat";
+                if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(matRelPath) != null)
+                {
+                    resp.success = false;
+                    resp.error = $"Asset already exists: {matRelPath}";
+                    return resp;
+                }
+                var shader = Shader.Find(body.template ?? "Standard");
+                if (shader == null)
+                {
+                    resp.success = false;
+                    resp.error = $"Shader not found: {body.template ?? "Standard"}";
+                    return resp;
+                }
+                var mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, matRelPath);
                 resp.success = true;
-                resp.data = new { path = matPath, type = "material" };
+                resp.data = new { path = matRelPath, type = "material" };
                 break;
 
             case "prefab":
-                var prefabGo = new GameObject(body.name ?? "NewPrefab");
-                var prefabPath = $"{folder}/{body.name ?? "NewPrefab"}.prefab";
-                PrefabUtility.SaveAsPrefabAsset(prefabGo, prefabPath);
+                var prefabRelPath = $"{displayFolder}/{body.name}.prefab";
+                if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(prefabRelPath) != null)
+                {
+                    resp.success = false;
+                    resp.error = $"Asset already exists: {prefabRelPath}";
+                    return resp;
+                }
+                var prefabGo = new GameObject(body.name);
+                PrefabUtility.SaveAsPrefabAsset(prefabGo, prefabRelPath);
                 UnityEngine.Object.DestroyImmediate(prefabGo);
                 resp.success = true;
-                resp.data = new { path = prefabPath, type = "prefab" };
+                resp.data = new { path = prefabRelPath, type = "prefab" };
                 break;
 
             case "folder":
-                var dirPath = $"{folder}/{body.name ?? "NewFolder"}";
-                Directory.CreateDirectory(dirPath);
+                var dirRelPath = $"{displayFolder}/{body.name}";
+                var dirFullPath = Path.Combine(fullFolder, body.name);
+                Directory.CreateDirectory(dirFullPath);
                 AssetDatabase.Refresh();
                 resp.success = true;
-                resp.data = new { path = dirPath, type = "folder" };
-                break;
-
-            default:
-                resp.success = false;
-                resp.error = $"Unknown asset type: {body.type}. Use: script, material, prefab, folder";
+                resp.data = new { path = dirRelPath, type = "folder" };
                 break;
         }
 
@@ -709,6 +1049,93 @@ public class {className} : MonoBehaviour
     // =========================================================================
     // Helpers
     // =========================================================================
+
+    // =========================================================================
+    // Request validation helpers
+    // =========================================================================
+
+    private static readonly char[] InvalidNameChars =
+        Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }).Distinct().ToArray();
+
+    private static readonly string[] CSharpKeywords =
+    {
+        "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked", "class",
+        "const", "continue", "decimal", "default", "delegate", "do", "double", "else", "enum", "event",
+        "explicit", "extern", "false", "finally", "fixed", "float", "for", "foreach", "goto", "if",
+        "implicit", "in", "int", "interface", "internal", "is", "lock", "long", "namespace", "new",
+        "null", "object", "operator", "out", "override", "params", "private", "protected", "public",
+        "readonly", "ref", "return", "sbyte", "sealed", "short", "sizeof", "stackalloc", "static",
+        "string", "struct", "switch", "this", "throw", "true", "try", "typeof", "uint", "ulong",
+        "unchecked", "unsafe", "ushort", "using", "virtual", "void", "volatile", "while",
+    };
+
+    /// <summary>Validate a single asset / folder name (no path separators, no traversal).</summary>
+    private static bool IsSafeAssetName(string name, out string error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(name)) { error = "name is required"; return false; }
+        if (name.Length > MaxNameLength) { error = $"name exceeds {MaxNameLength} characters"; return false; }
+        if (name.Contains("..")) { error = "name must not contain '..'"; return false; }
+        if (name.IndexOfAny(InvalidNameChars) >= 0) { error = "name contains invalid path characters"; return false; }
+        if (name.Trim() != name || name.EndsWith(".")) { error = "name has invalid leading/trailing characters"; return false; }
+        return true;
+    }
+
+    /// <summary>Script names become C# class names, so they must be identifiers and not keywords.</summary>
+    private static bool IsValidTypeName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > MaxNameLength) return false;
+        if (!(char.IsLetter(name[0]) || name[0] == '_')) return false;
+        for (int i = 1; i < name.Length; i++)
+        {
+            if (!(char.IsLetterOrDigit(name[i]) || name[i] == '_')) return false;
+        }
+        return !CSharpKeywords.Contains(name);
+    }
+
+    /// <summary>
+    /// Resolve a request folder to a full path and make sure it stays inside Assets/.
+    /// Accepts "Assets", "Assets/Sub" or a bare "Sub" (prefixed with Assets/).
+    /// </summary>
+    private static bool TryResolveAssetFolder(string folder, out string fullFolder,
+                                              out string displayFolder, out string error)
+    {
+        fullFolder = null;
+        displayFolder = null;
+        error = null;
+
+        var root = GetProjectRoot();
+        var assetsRoot = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar);
+        var rel = (folder ?? "Assets").Replace('\\', '/').Trim();
+        if (rel.Length == 0) rel = "Assets";
+
+        if (rel.StartsWith("/") || rel.Contains(":") || rel.Contains(".."))
+        {
+            error = "folder must be a relative path inside Assets/";
+            return false;
+        }
+        if (!rel.Equals("Assets", StringComparison.OrdinalIgnoreCase)
+            && !rel.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+        {
+            rel = "Assets/" + rel.TrimStart('/');
+        }
+
+        var sub = rel.Length > "Assets".Length ? rel.Substring("Assets".Length).TrimStart('/') : "";
+        var candidate = Path.GetFullPath(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)))
+            .TrimEnd(Path.DirectorySeparatorChar);
+        var comparison = Path.DirectorySeparatorChar == '\\'
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var prefix = assetsRoot + Path.DirectorySeparatorChar;
+        if (!candidate.Equals(assetsRoot, comparison) && !candidate.StartsWith(prefix, comparison))
+        {
+            error = "folder must stay inside Assets/";
+            return false;
+        }
+
+        fullFolder = candidate;
+        displayFolder = "Assets" + (sub.Length > 0 ? "/" + sub : "");
+        return true;
+    }
 
     private static object ConvertValue(string strValue, Type targetType)
     {

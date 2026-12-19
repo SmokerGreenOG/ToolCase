@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-i18n.py — Central translation module for ToolCase v5.5.0.
+i18n.py — Central translation module for ToolCase v5.5.4.
 
 Provides gettext-like functionality for English, Dutch, and German.
 
@@ -146,8 +146,8 @@ TRANS = {
         ),
     },
     "workflow_step3": {
-        "en": "  3. List tools: python improve.py --list-tools  (show all 62 tools)",
-        "nl": "  3. python improve.py --list-tools              (toon alle 62 tools)",
+        "en": "  3. List tools: python improve.py --list-tools  (show all 63 tools)",
+        "nl": "  3. python improve.py --list-tools              (toon alle 63 tools)",
         "de": "  3. python improve.py --list-tools              (alle 60 Werkzeuge anzeigen)",
     },
     "workflow_loop_hint": {
