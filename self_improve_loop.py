@@ -893,78 +893,111 @@ class TestRunner:
         self.workspace = workspace
 
     def run(self, focus: str = "all") -> dict:
-        result = {"status": "passed", "command": None, "details": [], "exit_code": 0}
+        """Run compile check and (optionally) the project's test runner.
+
+        Status is never reported as "passed" unless at least one check actually
+        ran and every check that ran succeeded. A check that could not run
+        yields "warning" (or "not_run" when nothing ran at all); failing tests
+        yield "failed".
+        """
+        result = {"status": "not_run", "command": None, "details": [], "exit_code": 0}
+        checks_run = 0
+        failures = 0
+        notes = 0
 
         # Python compile check — use built-in compile() instead of py_compile
         # (py_compile fails on Windows with projects that have inter-file imports)
         check_syntax = self.workspace / "check_syntax.py"
         if check_syntax.exists():
             result["command"] = "check_syntax.py"
-            try:
-                import subprocess
-                r = subprocess.run(
-                    [sys.executable, str(check_syntax)],
-                    capture_output=True,
-                    text=True,
-                    timeout=TIMEOUT_MEDIUM,
-                )
-                if r.returncode == 0:
-                    result["details"].append("\u2705 check_syntax.py: all files OK")
-                else:
-                    result["status"] = "failed"
-                    result["exit_code"] = 2
-                    for line in (r.stdout + r.stderr).split("\n")[-5:]:
-                        if line.strip():
-                            result["details"].append(f"\u274c {line.strip()[:120]}")
-            except Exception as e:
-                result["details"].append(f"\u26a0  check_syntax.py: {e}")
+            r = safe_run(
+                [sys.executable, str(check_syntax), str(self.workspace)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TIMEOUT_MEDIUM,
+                approval_required=False,
+                cwd=str(self.workspace),
+            )
+            checks_run += 1
+            if r.blocked:
+                notes += 1
+                result["details"].append(f"\u26a0  check_syntax.py: not run — {r.block_reason}")
+            elif r.returncode == 0:
+                result["details"].append("\u2705 check_syntax.py: all files OK")
+            else:
+                failures += 1
+                for line in (r.stdout + r.stderr).split("\n")[-5:]:
+                    if line.strip():
+                        result["details"].append(f"\u274c {line.strip()[:120]}")
         else:
             # Fallback: compile() check per file
-            syntax_errors = []
-            for pyfile in sorted(self.workspace.glob("*.py")):
-                try:
-                    compile(pyfile.read_text(encoding="utf-8"), pyfile.name, "exec")
-                except SyntaxError as e:
-                    syntax_errors.append(f"{pyfile.name}:{e.lineno}: {e.msg}")
-                    result["details"].append(f"\u274c {pyfile.name}:{e.lineno}: {e.msg}")
-                except Exception as e:
-                    syntax_errors.append(f"{pyfile.name}: {e}")
-                    result["details"].append(f"\u274c {pyfile.name}: {e}")
-            if syntax_errors:
-                result["status"] = "failed"
-                result["exit_code"] = 2
+            py_files = sorted(self.workspace.glob("*.py"))
+            if py_files:
+                checks_run += 1
+                syntax_errors = []
+                for pyfile in py_files:
+                    try:
+                        compile(pyfile.read_text(encoding="utf-8"), pyfile.name, "exec")
+                    except SyntaxError as e:
+                        syntax_errors.append(f"{pyfile.name}:{e.lineno}: {e.msg}")
+                        result["details"].append(f"\u274c {pyfile.name}:{e.lineno}: {e.msg}")
+                    except Exception as e:
+                        syntax_errors.append(f"{pyfile.name}: {e}")
+                        result["details"].append(f"\u274c {pyfile.name}: {e}")
+                if syntax_errors:
+                    failures += len(syntax_errors)
+                else:
+                    result["details"].append("\u2705 All .py files compile OK")
             else:
-                result["details"].append("\u2705 All .py files compile OK")
+                result["details"].append("\u2139  compile check: no .py files found, not run")
 
-        # Check for test_runner.py — only run if pytest is available
+        # Check for test_runner.py — run when it exists
         if focus in ("all", "tests"):
             test_script = self.workspace / "test_runner.py"
             if test_script.exists():
-                try:
-                    import subprocess
-                    r = subprocess.run(
-                        [sys.executable, str(test_script), str(self.workspace)],
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                    )
-                    if r.returncode == 0:
-                        result["details"].append("\u2705 test_runner.py: all tests passed")
+                r = safe_run(
+                    [sys.executable, str(test_script), str(self.workspace)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    approval_required=False,
+                    cwd=str(self.workspace),
+                )
+                checks_run += 1
+                out_lower = (r.stdout or "").lower()
+                err_lower = (r.stderr or "").lower()
+                if r.blocked:
+                    notes += 1
+                    result["details"].append(f"\u26a0  test_runner: not run — {r.block_reason}")
+                elif r.returncode == 0:
+                    if "geen testbestanden gevonden" in out_lower or "not installed" in out_lower:
+                        notes += 1
+                        result["details"].append("\u2139  test_runner: no tests were run")
                     else:
-                        # Check if pytest is missing (common cause of exit -1)
-                        stderr_lower = (r.stderr or "").lower()
-                        if "no module named pytest" in stderr_lower or "pytest" in stderr_lower:
-                            result["details"].append("\u2139  test_runner: pytest not installed, skipping")
-                        else:
-                            result["status"] = "warning"
-                            result["details"].append(f"\u26a0  test_runner: exit {r.returncode}")
-                            if not result["exit_code"]:
-                                result["exit_code"] = 1
-                except FileNotFoundError:
-                    result["details"].append("\u2139  test_runner: Python not found, skipping")
-                except Exception as e:
-                    result["details"].append(f"\u2139  test_runner: {e}, skipping")
+                        result["details"].append("\u2705 test_runner.py: all tests passed")
+                elif (
+                    r.returncode == 2
+                    or "no module named pytest" in err_lower
+                    or "pytest not installed" in out_lower
+                ):
+                    notes += 1
+                    result["details"].append("\u2139  test_runner: pytest not installed, tests not run")
+                else:
+                    failures += 1
+                    result["details"].append(f"\u274c test_runner: exit {r.returncode}")
 
+        if failures:
+            result["status"] = "failed"
+            result["exit_code"] = 2
+        elif notes:
+            result["status"] = "warning"
+            result["exit_code"] = 1
+        elif checks_run:
+            result["status"] = "passed"
         return result
 
 

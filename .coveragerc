@@ -1,0 +1,16 @@
+[run]
+branch = True
+source = .
+omit =
+    tests/*
+    scripts/*
+    apk_reverse_suite/tests/*
+    apk_reverse_suite/examples/*
+    demo/*
+    docs/*
+    */__pycache__/*
+
+[report]
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:

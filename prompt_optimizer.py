@@ -40,6 +40,7 @@ import os
 import re
 import sys
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
@@ -95,6 +96,8 @@ class PromptFinding:
         "prompt_text",
         "category",
         "token_estimate",
+        "token_method",
+        "token_estimated",
         "clarity_score",
         "issues",
         "suggestions",
@@ -109,6 +112,8 @@ class PromptFinding:
         self.prompt_text = prompt_text[:500]
         self.category = category
         self.token_estimate = 0
+        self.token_method = "not_counted"
+        self.token_estimated = True
         self.clarity_score = 1.0
         self.issues: list[str] = []
         self.suggestions: list[str] = []
@@ -122,6 +127,8 @@ class PromptFinding:
             "prompt_text": self.prompt_text[:200],
             "category": self.category,
             "token_estimate": self.token_estimate,
+            "token_count_method": self.token_method,
+            "token_is_estimated": self.token_estimated,
             "clarity_score": round(self.clarity_score, 2),
             "issues": self.issues,
             "suggestions": self.suggestions,
@@ -132,20 +139,92 @@ class PromptFinding:
 # ── Core analysis functions ──────────────────────────
 
 
-def estimate_tokens(text: str) -> int:
-    """Rough token estimate (4 chars per token average)."""
-    return max(1, math.ceil(len(text) / 4))
+@dataclass(frozen=True)
+class TokenCount:
+    """Result of a token count, with provenance.
+
+    tokens: number of tokens.
+    method: "tiktoken:<encoding>" when actually measured, "heuristic:chars/4"
+            when estimated, "empty" for empty input.
+    estimated: True when the count is an estimate, False when measured.
+    """
+
+    tokens: int
+    method: str
+    estimated: bool
 
 
-def analyze_prompt_text(prompt: str, finding: PromptFinding) -> PromptFinding:
+_TOKEN_CACHE: dict[str, Any] = {}
+
+
+def _get_tiktoken_encoding(name: Optional[str]) -> Any:
+    """Return a tiktoken Encoding for a model or encoding name, or None.
+
+    tiktoken is an optional dependency: when it is not installed (or the
+    model/encoding is unknown) None is returned and callers fall back to the
+    character-based estimate.
+    """
+    if not name:
+        return None
+    if name in _TOKEN_CACHE:
+        return _TOKEN_CACHE[name]
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+    except ImportError:
+        _TOKEN_CACHE[name] = None
+        return None
+    enc = None
+    try:
+        enc = tiktoken.encoding_for_model(name)
+    except Exception:
+        try:
+            enc = tiktoken.get_encoding(name)
+        except Exception:
+            enc = None
+    _TOKEN_CACHE[name] = enc
+    return enc
+
+
+def count_tokens(text: str, model: Optional[str] = None) -> TokenCount:
+    """Count tokens in text.
+
+    With model set (e.g. "gpt-4o") or an explicit tiktoken encoding name
+    (e.g. "o200k_base") and tiktoken installed, the count is measured with
+    that tokenizer. Otherwise it is a coarse estimate (~4 chars per token),
+    clearly flagged as estimated.
+    """
+    if not text:
+        return TokenCount(0, "empty", False)
+    enc = _get_tiktoken_encoding(model)
+    if enc is not None:
+        try:
+            n = len(enc.encode(text, disallowed_special=()))
+            return TokenCount(n, f"tiktoken:{getattr(enc, 'name', model)}", False)
+        except Exception:
+            pass
+    return TokenCount(max(1, math.ceil(len(text) / 4)), "heuristic:chars/4", True)
+
+
+def estimate_tokens(text: str, model: Optional[str] = None) -> int:
+    """Return a token count: measured via tiktoken when available, else estimated."""
+    return count_tokens(text, model=model).tokens
+
+
+def analyze_prompt_text(
+    prompt: str, finding: PromptFinding, model: Optional[str] = None
+) -> PromptFinding:
     """Analyze a single prompt string for quality issues."""
     finding.prompt_text = prompt.strip()
-    finding.token_estimate = estimate_tokens(finding.prompt_text)
+    count = count_tokens(finding.prompt_text, model=model)
+    finding.token_estimate = count.tokens
+    finding.token_method = count.method
+    finding.token_estimated = count.estimated
 
     # ── Length checks ──
     if len(prompt) > LONG_PROMPT_THRESHOLD:
+        prefix = "~" if finding.token_estimated else ""
         finding.issues.append(
-            f"Lange prompt ({len(prompt)} chars, ~{finding.token_estimate} tokens)"
+            f"Lange prompt ({len(prompt)} chars, {prefix}{finding.token_estimate} tokens)"
         )
         finding.suggestions.append("Overweeg de prompt op te splitsen in kleinere delen")
         finding.severity = "medium"
@@ -262,7 +341,9 @@ def analyze_prompt_text(prompt: str, finding: PromptFinding) -> PromptFinding:
     return finding
 
 
-def extract_prompts_from_python(filepath: Path) -> list[PromptFinding]:
+def extract_prompts_from_python(
+    filepath: Path, model: Optional[str] = None
+) -> list[PromptFinding]:
     """Extract prompt strings from a Python file using AST."""
     findings = []
     try:
@@ -294,7 +375,7 @@ def extract_prompts_from_python(filepath: Path) -> list[PromptFinding]:
                     prompt_text=text,
                     category="system_prompt",
                 )
-                findings.append(analyze_prompt_text(text, finding))
+                findings.append(analyze_prompt_text(text, finding, model=model))
 
         # f-strings with prompt content
         elif isinstance(node, ast.JoinedStr):
@@ -309,7 +390,7 @@ def extract_prompts_from_python(filepath: Path) -> list[PromptFinding]:
                     prompt_text=text[:500],
                     category="template",
                 )
-                findings.append(analyze_prompt_text(text, finding))
+                findings.append(analyze_prompt_text(text, finding, model=model))
 
     return findings
 
@@ -348,13 +429,15 @@ def find_prompt_files(path: Path) -> list[Path]:
 class PromptOptimizer:
     """Main analyzer class."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, token_model: Optional[str] = None):
         self.path = path
+        self.token_model = token_model
         self.findings: list[PromptFinding] = []
         self.stats = {
             "files_scanned": 0,
             "prompts_found": 0,
             "total_tokens": 0,
+            "token_method": "not_counted",
             "avg_clarity": 0.0,
             "by_severity": {"high": 0, "medium": 0, "low": 0, "info": 0},
         }
@@ -365,11 +448,18 @@ class PromptOptimizer:
         self.stats["files_scanned"] = len(files)
 
         for fp in files:
-            prompts = extract_prompts_from_python(fp)
+            prompts = extract_prompts_from_python(fp, model=self.token_model)
             self.findings.extend(prompts)
 
         self.stats["prompts_found"] = len(self.findings)
         self.stats["total_tokens"] = sum(f.token_estimate for f in self.findings)
+        if self.findings:
+            methods = {f.token_method for f in self.findings}
+            self.stats["token_method"] = (
+                "estimated" if any(f.token_estimated for f in self.findings) else "measured"
+            )
+            if len(methods) == 1:
+                self.stats["token_method_detail"] = next(iter(methods))
 
         if self.findings:
             self.stats["avg_clarity"] = sum(f.clarity_score for f in self.findings) / len(
@@ -405,7 +495,9 @@ def print_report(findings: list[PromptFinding], stats: dict) -> None:
     print()
     print(f"   📄 Files scanned:     {stats['files_scanned']}")
     print(f"   🧠 Prompts found:     {stats['prompts_found']}")
-    print(f"   📊 Total tokens:      ~{stats['total_tokens']:,}")
+    total_prefix = "~" if stats.get("token_method") != "measured" else ""
+    total_label = "estimated" if stats.get("token_method") != "measured" else "measured"
+    print(f"   📊 Total tokens:      {total_prefix}{stats['total_tokens']:,} ({total_label})")
     print(f"   🎯 Avg clarity:       {stats['avg_clarity']:.0%}")
     print(f"   🔴 High severity:     {sev.get('high', 0)}")
     print(f"   🟡 Medium severity:   {sev.get('medium', 0)}")
@@ -423,8 +515,9 @@ def print_report(findings: list[PromptFinding], stats: dict) -> None:
         icon = severity_icon.get(f.severity, "•")
         print()
         print(f" {icon}  #{i} — {f.file}:{f.line}  [{f.severity.upper()}]")
+        tok_prefix = "~" if getattr(f, "token_estimated", True) else ""
         print(
-            f"     Category: {f.category}  |  Tokens: ~{f.token_estimate}  "
+            f"     Category: {f.category}  |  Tokens: {tok_prefix}{f.token_estimate}  "
             f"|  Clarity: {f.clarity_score:.0%}"
         )
         print(f"     Preview:  {f.prompt_text[:120]}...")
@@ -451,10 +544,10 @@ def print_report(findings: list[PromptFinding], stats: dict) -> None:
     print()
 
 
-def analyze_direct_prompt(prompt: str) -> dict:
+def analyze_direct_prompt(prompt: str, model: Optional[str] = None) -> dict:
     """Analyze a direct prompt string (--analyze flag)."""
     finding = PromptFinding(file="<direct>", line=0, prompt_text=prompt)
-    finding = analyze_prompt_text(prompt, finding)
+    finding = analyze_prompt_text(prompt, finding, model=model)
     return finding.to_dict()
 
 
@@ -483,13 +576,21 @@ Examples:
     parser.add_argument(
         "--min-tokens", type=int, default=5, help="Minimum tokens voor prompt detectie (default: 5)"
     )
+    parser.add_argument(
+        "--token-model",
+        metavar="MODEL_OR_ENCODING",
+        help=(
+            "tiktoken model (bv. gpt-4o) of encoding (bv. o200k_base) voor gemeten "
+            "tokentelling; zonder tiktoken of zonder deze optie wordt een schatting gebruikt"
+        ),
+    )
     parser.add_argument("--version", action="version", version="prompt_optimizer.py v1.0.0")
 
     args = parser.parse_args()
 
     # Direct prompt analysis
     if args.analyze:
-        result = analyze_direct_prompt(args.analyze)
+        result = analyze_direct_prompt(args.analyze, model=args.token_model)
         if args.json:
             print(json.dumps(result, indent=2, ensure_ascii=False))
         else:
@@ -499,7 +600,8 @@ Examples:
             print("=" * 60)
             print(f"   📝 Prompt: {result['prompt_text'][:200]}")
             print(f"   🏷️  Category: {result['category']}")
-            print(f"   📊 Tokens: ~{result['token_estimate']}")
+            tok_prefix = "~" if result.get("token_is_estimated", True) else ""
+            print(f"   📊 Tokens: {tok_prefix}{result['token_estimate']} ({result.get('token_count_method', 'unknown')})")
             print(f"   🎯 Clarity: {result['clarity_score']:.0%}")
             print(f"   ⚠️  Severity: {result['severity']}")
             for issue in result.get("issues", []):
@@ -515,7 +617,7 @@ Examples:
         print(f" ❌ '{args.path}' bestaat niet", file=sys.stderr)
         sys.exit(1)
 
-    optimizer = PromptOptimizer(target)
+    optimizer = PromptOptimizer(target, token_model=args.token_model)
     findings = optimizer.run()
     report = optimizer.get_report()
 

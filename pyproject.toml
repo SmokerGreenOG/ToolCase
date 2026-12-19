@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel>=0.42.0"]
+requires = ["setuptools>=77.0", "wheel>=0.42.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "toolcase"
-version = "5.5.2"
+version = "5.5.4"
 description = "AI Agent Code Toolkit — 63 tools: Unity Editor Bridge, token-efficiency, APK reverse engineering, recursive self-improvement"
 readme = "README.md"
-license = "LicenseRef-ToolCase-1.0"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["defusedxml>=0.7.1,<1.0"]
 authors = [{name = "SmokerGreenOG"}]
@@ -33,6 +34,7 @@ toolcase-release = "release_readiness:main"
 test = [
     "pytest",
     "pytest-cov",
+    "pytest-xdist",
     "pyyaml",
 ]
 build = [
@@ -42,6 +44,9 @@ build = [
 dev = [
     "bandit[sarif]==1.9.4",
     "pre-commit>=4.0,<5.0",
+]
+tokens = [
+    "tiktoken>=0.7.0,<1.0",
 ]
 
 [tool.setuptools]

@@ -9,6 +9,16 @@ Twee modi:
 Bridge vereist: HermesBridge.cs in Assets/Editor/ van het project.
 Start in Unity: Window > Hermes Bridge > Start Server
 
+Bridge-authenticatie: bij Start schrijft HermesBridge.cs twee sessietokens naar
+<project>/Library/HermesBridge.token (regels "read=<token>" en "write=<token>"),
+met bestandsrechten die alleen de huidige gebruiker toegang geven.
+De client leest dat bestand vanuit de huidige map of --project-root, of gebruikt
+de omgevingsvariabele HERMES_BRIDGE_TOKEN / --token. Zonder geldig token weigert
+de bridge het verzoek (401) en een read-token mag alleen GET-endpoints (403).
+--read-only wordt ook lokaal afgedwongen: alleen het read-token uit het
+tokenbestand wordt gebruikt (HERMES_BRIDGE_TOKEN en schrijftokens worden
+genegeerd) en schrijfacties worden geweigerd voordat er een verzoek vertrekt.
+
 Gebruik:
   # === Batch mode ===
   python unity_control.py --find-unity
@@ -30,20 +40,19 @@ Gebruik:
   python unity_control.py --bridge-create-asset --type script --name MyScript
   python unity_control.py --bridge-info [--port 9876]
 
-ToolCase v5.5.2+ — Unity Editor control
+ToolCase v5.5.4 — Unity Editor control
 """
 
 __maker__ = "SmokerGreenOG"
 
 import _protect
-from safe_run import safe_run
+from safe_run import SafeRunResult, safe_run
 
 import argparse
 import json
 import os
 import re
 import shlex
-import subprocess
 import sys
 import time
 from datetime import datetime
@@ -69,6 +78,21 @@ EXIT_USAGE = 2
 
 BRIDGE_DEFAULT_PORT = 9876
 BRIDGE_DEFAULT_HOST = "localhost"
+BRIDGE_TOKEN_HEADER = "X-Hermes-Bridge-Token"
+BRIDGE_TOKEN_ENV = "HERMES_BRIDGE_TOKEN"
+BRIDGE_TOKEN_FILE = Path("Library") / "HermesBridge.token"
+
+# Endpoints a read-only client may call. Everything else is a write and is
+# refused locally by BridgeClient before any HTTP request is made.
+BRIDGE_READ_ENDPOINTS = frozenset({
+    "ping",
+    "scene/hierarchy",
+    "scene/active",
+    "gameobject",
+    "console",
+    "assets/list",
+    "project/info",
+})
 
 UNITY_HUB_PATHS = [
     Path("C:/Program Files/Unity/Hub/Editor"),
@@ -110,22 +134,139 @@ ERROR_FIXES = {
 # Bridge HTTP client
 # ---------------------------------------------------------------------------
 
-class BridgeClient:
-    """HTTP client for HermesBridge running in Unity Editor."""
+def parse_bridge_token_file(path: Path) -> dict:
+    """Read ``read=<token>`` / ``write=<token>`` lines from a token file.
 
-    def __init__(self, host: str = BRIDGE_DEFAULT_HOST, port: int = BRIDGE_DEFAULT_PORT, timeout: int = 30):
+    Returns an empty dict when the file is missing or unreadable.
+    """
+    tokens: dict[str, str] = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return tokens
+    for line in lines:
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key in ("read", "write") and value and "=" not in value and len(value) <= 256:
+            tokens[key] = value
+    return tokens
+
+
+def _token_file_roots(project_root: Optional[Path] = None) -> list:
+    roots = [Path(project_root)] if project_root else []
+    roots.append(Path.cwd())
+    return roots
+
+
+def find_read_token(project_root: Optional[Path] = None) -> Optional[str]:
+    """Return only the ``read=`` token from Library/HermesBridge.token.
+
+    Never consults HERMES_BRIDGE_TOKEN: that variable may hold the write token
+    and read-only mode must not be widened by it.
+    """
+    for root in _token_file_roots(project_root):
+        tokens = parse_bridge_token_file(root / BRIDGE_TOKEN_FILE)
+        if tokens.get("read"):
+            return tokens["read"]
+    return None
+
+
+def find_bridge_token(project_root: Optional[Path] = None,
+                      read_only: bool = False) -> Optional[str]:
+    """Locate a bridge token.
+
+    Normal mode: env var first, then token file in project root/cwd.
+    Read-only mode: only the ``read=`` token from the token file; env is ignored.
+    """
+    if read_only:
+        return find_read_token(project_root)
+    env_token = os.environ.get(BRIDGE_TOKEN_ENV, "").strip()
+    if env_token:
+        return env_token
+    for root in _token_file_roots(project_root):
+        tokens = parse_bridge_token_file(root / BRIDGE_TOKEN_FILE)
+        if tokens.get("write"):
+            return tokens["write"]
+        if tokens.get("read"):
+            return tokens["read"]
+    return None
+
+
+class BridgeClient:
+    """HTTP client for HermesBridge running in Unity Editor.
+
+    Every request carries the session token issued by HermesBridge
+    (``X-Hermes-Bridge-Token``). A read token only works for GET endpoints;
+    mutating endpoints need the write token.
+    """
+
+    def __init__(self, host: str = BRIDGE_DEFAULT_HOST, port: int = BRIDGE_DEFAULT_PORT,
+                 timeout: int = 30, token: Optional[str] = None,
+                 project_root: Optional[Path] = None, read_only: bool = False):
         self.base_url = f"http://{host}:{port}"
         self.timeout = timeout
+        self.read_only = read_only
+        self.token_error: Optional[str] = None
+
+        if read_only:
+            file_read = find_read_token(project_root)
+            if token:
+                if file_read is None or token != file_read:
+                    # An explicit token may be a write token; read-only mode
+                    # refuses it instead of trusting the caller.
+                    self.token = None
+                    self.token_error = (
+                        "Read-only modus weigert een token dat niet het read-token "
+                        "uit Library/HermesBridge.token is (schrijftokens en "
+                        f"{BRIDGE_TOKEN_ENV} worden genegeerd)."
+                    )
+                else:
+                    self.token = token
+            else:
+                self.token = file_read
+                if self.token is None:
+                    self.token_error = (
+                        "Read-only modus: geen read-token gevonden in "
+                        "Library/HermesBridge.token (gebruik --project-root of "
+                        f"start HermesBridge; {BRIDGE_TOKEN_ENV} wordt genegeerd)."
+                    )
+        else:
+            self.token = token or find_bridge_token(project_root, read_only=False)
 
     def _request(self, method: str, endpoint: str, body: dict = None, params: dict = None) -> dict:
         """Send HTTP request to the bridge."""
+        if self.read_only and (method != "GET" or endpoint not in BRIDGE_READ_ENDPOINTS):
+            return {
+                "success": False,
+                "blocked": True,
+                "error": (
+                    f"Read-only modus: {method} /{endpoint} is een schrijfactie en "
+                    "is lokaal geblokkeerd (geen verzoek verstuurd)."
+                ),
+            }
+        if urllib_request is None:
+            return {"success": False, "error": "urllib is not available in this Python build"}
+        if self.token_error:
+            return {"success": False, "error": self.token_error}
+        if not self.token:
+            return {
+                "success": False,
+                "error": (
+                    "No bridge token. Start HermesBridge in Unity (it writes "
+                    "Library/HermesBridge.token), pass --token or set "
+                    f"{BRIDGE_TOKEN_ENV}."
+                ),
+            }
         url = f"{self.base_url}/{endpoint}"
         if params:
             qs = "&".join(f"{k}={urllib_request.quote(str(v))}" for k, v in params.items() if v is not None)
             url += f"?{qs}"
 
         data = None
-        headers = {}
+        headers = {BRIDGE_TOKEN_HEADER: self.token}
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
@@ -134,10 +275,24 @@ class BridgeClient:
         try:
             with urllib_request.urlopen(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
+        except urllib_error.HTTPError as e:
+            # Must come before URLError: HTTPError is a URLError subclass.
+            detail = ""
+            try:
+                payload = json.loads(e.read().decode("utf-8", errors="replace"))
+                if isinstance(payload, dict) and payload.get("error"):
+                    detail = f" ({payload['error']})"
+            except Exception:
+                pass
+            hint = ""
+            if e.code == 401:
+                hint = " Bridge token missing or expired; restart HermesBridge to get a new token."
+            elif e.code == 403:
+                hint = " This token has no write permission; use the write token."
+            return {"success": False, "status": e.code,
+                    "error": f"HTTP {e.code}: {e.reason}{detail}.{hint}"}
         except urllib_error.URLError as e:
             return {"success": False, "error": f"Bridge connection failed: {e.reason}. Is Unity Editor running with HermesBridge started?"}
-        except urllib_error.HTTPError as e:
-            return {"success": False, "error": f"HTTP {e.code}: {e.reason}"}
         except json.JSONDecodeError:
             return {"success": False, "error": "Invalid JSON response from bridge"}
 
@@ -200,14 +355,30 @@ class BridgeClient:
 # ---------------------------------------------------------------------------
 
 def _run_unity(unity_path: Path, args: str, timeout: int,
-               workspace: Path) -> subprocess.CompletedProcess:
+               workspace: Path) -> SafeRunResult:
+    """Run Unity through the central safe_run executor.
+
+    No workspace containment: Unity.exe lives outside the project directory by
+    design. The command still goes through risk classification and logging, and
+    never uses a shell. Callers check ``returncode == 0`` so a blocked or timed
+    out run is never reported as success.
+    """
     if "-batchmode" not in args and "-version" not in args:
         raise ValueError(
             f"Unsafe Unity command rejected. Use -batchmode -quit. Got: {args[:100]}"
         )
     cmd = [str(unity_path)] + shlex.split(args)
-    return subprocess.run(cmd, capture_output=True, text=True,
-                          timeout=timeout, cwd=str(workspace))
+    return safe_run(
+        cmd,
+        risk_level="medium",
+        approval_required=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        cwd=str(workspace),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -269,12 +440,19 @@ def unity_compile_check(project_path: Path, unity_path: Path, log_file: Optional
     result = _run_unity(unity_path, args, timeout=300, workspace=project_path)
     elapsed = time.time() - start
     errors = parse_compile_log(log_file)
-    return {
-        "success": len(errors) == 0, "exit_code": result.returncode,
+    # A non-zero exit code (crash, blocked, timeout) is a failure even when no
+    # error lines could be parsed from the log.
+    success = result.returncode == 0 and len(errors) == 0
+    out = {
+        "success": success, "exit_code": result.returncode,
         "elapsed_seconds": round(elapsed, 1), "error_count": len(errors),
         "errors": errors, "log_file": str(log_file), "project": str(project_path),
         "stdout": (result.stdout or "")[-500:],
     }
+    if result.blocked:
+        out["blocked"] = True
+        out["block_reason"] = result.block_reason
+    return out
 
 
 def unity_build(project_path: Path, unity_path: Path, target: str,
@@ -356,8 +534,12 @@ def parse_compile_log(log_path: Path) -> list[dict]:
 # Bridge command handlers
 # ---------------------------------------------------------------------------
 
+# Bridge client options set from the CLI (token / project-root / read-only).
+_BRIDGE_OPTIONS: dict = {}
+
+
 def _get_bridge(port: int) -> BridgeClient:
-    return BridgeClient(port=port)
+    return BridgeClient(port=port, **_BRIDGE_OPTIONS)
 
 
 def cmd_bridge_ping(port: int, json_out: bool):
@@ -525,6 +707,7 @@ Bridge mode voorbeelden (Unity Editor moet draaien met HermesBridge gestart):
   python unity_control.py --bridge-menu --path "GameObject/Create Empty"
   python unity_control.py --bridge-console --filter error
   python unity_control.py --bridge-create-asset --type script --name MyScript
+  python unity_control.py --bridge-ping --project-root C:/Users/witma/Desktop/MyGame
         """,
     )
 
@@ -566,8 +749,23 @@ Bridge mode voorbeelden (Unity Editor moet draaien met HermesBridge gestart):
     parser.add_argument("--filter", help="Console filter (error, warning, log)")
     parser.add_argument("--limit", type=int, default=50, help="Console entry limit")
     parser.add_argument("--json", action="store_true", help="JSON output")
+    parser.add_argument("--token", help="Bridge session token (default: HERMES_BRIDGE_TOKEN or Library/HermesBridge.token)")
+    parser.add_argument("--project-root", metavar="PATH",
+                        help="Unity project root used to locate Library/HermesBridge.token")
+    parser.add_argument("--read-only", action="store_true",
+                        help="Use only the read token from Library/HermesBridge.token; "
+                             "write endpoints and other tokens are refused locally")
 
     args = parser.parse_args()
+
+    # Bridge auth options for every bridge command (token/session, project root)
+    _BRIDGE_OPTIONS.clear()
+    if args.token:
+        _BRIDGE_OPTIONS["token"] = args.token
+    if args.project_root:
+        _BRIDGE_OPTIONS["project_root"] = Path(args.project_root)
+    if args.read_only:
+        _BRIDGE_OPTIONS["read_only"] = True
 
     # --- Determine Unity path (for batch mode) ---
     unity_path = None

@@ -1,8 +1,8 @@
-# ⚡ ToolCase v5.5.2 — AI Agent Code Toolkit
+# ⚡ ToolCase v5.5.4 — AI Agent Code Toolkit
 
-[![Version](https://img.shields.io/badge/version-5.5.2-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
+[![Version](https://img.shields.io/badge/version-5.5.4-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![License](https://img.shields.io/badge/license-ToolCase%201.0-7C3AED?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square)](LICENSE)
 [![Hermes](https://img.shields.io/badge/hermes--agent-ready-06b6d4?style=flat-square)]()
 [![Bandit](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml/badge.svg)](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml)
 [![CI](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/ci.yml/badge.svg)](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/ci.yml)
@@ -85,7 +85,7 @@ python unity_control.py --bridge-scene
 | `security_scan.py` | API keys, eval/exec, SQL injection |
 | `env_check.py` | .env validation |
 | `dependency_audit.py` | Python/Node/Rust audit |
-| `license_checker.py` | `__maker__` + `_protect` verification |
+| `license_checker.py` | MIT LICENSE text + attribution report |
 
 ### 🐘 PHP Tools
 | Tool | Description |
@@ -157,6 +157,9 @@ git clone https://github.com/SmokerGreenOG/ToolCase.git
 cd ToolCase
 pip install .
 toolcase --verify-install
+
+# Optional: measured token counts (tiktoken) for prompt_optimizer.py
+pip install ".[tokens]"
 ```
 
 Docker:
@@ -187,6 +190,14 @@ Every modification follows verify-before-act:
 ```
 
 3-failure rule: stop, don't try a 4th. Quality gates override token savings.
+
+---
+
+## 📄 License
+
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 SmokerGreenOG & Sabine.
+
+Third-party dependencies and external tools keep their own licenses; the MIT license above applies to ToolCase's own code.
 
 ---
 

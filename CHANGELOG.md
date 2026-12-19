@@ -2,6 +2,52 @@
 
 All notable changes to ToolCase are documented in this file.
 
+## [5.5.4] - 2026-12-19
+
+### Security
+
+- **`--read-only` is now enforced locally** (`unity_control.py`): read-only mode only uses the `read=` token from `Library/HermesBridge.token`. `HERMES_BRIDGE_TOKEN` and an explicit `--token` that is not that read token are refused with a clear error instead of widening access. Write endpoints (POST/PATCH, or any endpoint outside the read allow-list) are blocked inside `BridgeClient._request` before any HTTP request is sent (`blocked: true`).
+- **Token file permissions** (`templates/HermesBridge.cs`): after writing `Library/HermesBridge.token`, `Start()` restricts it to the current user. On Windows `icacls <file> /inheritance:r /grant:r "<user>:F"` leaves only the current user's ACE; on macOS/Linux `chmod 600` is used. Failures are logged as a warning and never stop the bridge. Verified on Windows with `icacls` (only `SMOKEY\witma:(F)` remains).
+
+### Added
+
+- **Optional tokenizer extra**: `pip install "toolcase[tokens]"` installs `tiktoken>=0.7.0,<1.0` for measured token counts in `prompt_optimizer.py` (`--token-model`). Without the extra the ~4 chars/token estimate is used and labelled as such.
+- Tests for read-only enforcement (env ignored, explicit write token refused, write endpoint blocked locally, read endpoint sends the read token) and for the `tokens` extra.
+
+### Investigated — test suite duration
+
+- Full suite (182 tests) takes about 10 s single-process on Windows. Collection is 0.27 s and no single test is slow (slowest 0.83 s). The time is spread over ~50 tests that shell out to Python CLIs (`command_guard.py`, `improve.py`, `self_improve_loop.py`); each Windows interpreter start plus module import costs ~130-280 ms, some tests run several cases via `subTest`.
+- `pytest-xdist` cuts the suite to about 5.6 s with `-n auto` (182 passed); it is usable as an optional local speed-up (`pytest -n auto`), the coverage gate still runs single-process.
+
+### Not in 5.5.4
+
+- Official MCP interface and JSON output standardization for all 63 tools remain roadmap items; they need their own design and per-tool audit.
+
+## [5.5.3] - 2026-12-19
+
+### Added — Security hardening & honest checks
+
+- **HermesBridge.cs**: session-bound read/write tokens. `Start()` issues two random 256-bit tokens to `<project>/Library/HermesBridge.token` (`read=<hex>` / `write=<hex>`, never inside `Assets/`); `Stop()` revokes them and deletes the file.
+  - Explicit route table: every endpoint declares HTTP method, required permission (`Read`/`Write`) and whether a body is required.
+  - Requests from non-loopback clients get 403, unknown routes 404, missing/invalid token 401, read token on a write route 403, wrong method 405, bodies over 1 MiB 413, malformed bodies 400.
+  - Input validation: GameObject name length/newlines, max 200 properties per `property/set`, menu path length/newlines, asset folder resolution confined to `Assets/` with safe asset-name and type-name checks.
+- **unity_control.py**: bridge client sends `X-Hermes-Bridge-Token` (from `--token`, `HERMES_BRIDGE_TOKEN`, or `Library/HermesBridge.token`; `--read-only` uses the read token) and reports 401/403 with an actionable hint. New CLI options `--token`, `--project-root`, `--read-only`.
+- **tests/test_security_hardening.py**: tests for token parsing/lookup, tokenless bridge refusal, measured-vs-estimated token counts, TestRunner status honesty, pytest-missing handling and MIT license metadata.
+
+### Fixed
+
+- **safe_run routing**: `unity_control._run_unity` and both `subprocess.run` calls in `self_improve_loop.TestRunner` now go through the central `safe_run` executor; no direct `subprocess.run` calls remain outside `safe_run.py`. `unity_compile_check` now requires `returncode == 0` and reports `blocked` / `block_reason`.
+- **Test status honesty**: `self_improve_loop.TestRunner` starts at `not_run`, reports `passed` only when at least one check ran and all succeeded, `failed` (exit 2, triggers rollback) when tests or syntax checks fail, and `warning` when a check could not run (missing pytest, blocked command, empty workspace).
+- **test_runner.py**: missing pytest is reported as `TESTS NOT RUN` with exit code 2 instead of `ALL TESTS PASSED` with exit code 0.
+- **Version/tool-count consistency**: `pyproject.toml`, `manifest.json`, `tools_config.json`, `__init__.py`, `improve.py`, `README.md`, `SKILL.md`, `RELEASING.md`, `dashboard.html`, `icon.svg`, `i18n.py`, `tests/__init__.py`, `docs/API.*`, `safe_run.py`, `safe_delete.py` all aligned to 5.5.3 / 63 tools; `install_toolcase.bat` now says 63 tools; `tests/test_packaging.py` expects 63.
+- **Token counting**: `prompt_optimizer.py` measures tokens with tiktoken when installed and a model/encoding is given (`--token-model`), otherwise falls back to the ~4 chars/token estimate. Results carry `token_count_method` and `token_is_estimated`; measured counts are printed without `~`, estimates with `~`.
+
+### Changed
+
+- **License**: MIT. `LICENSE` replaced with the standard MIT text (Copyright (c) 2026 SmokerGreenOG & Sabine), `pyproject.toml` uses `license = "MIT"` with `license-files = ["LICENSE"]` and requires `setuptools>=77.0`, README badge and License section updated. Third-party dependencies keep their own licenses.
+- **No license enforcement in code**: `_protect.py` no longer runs a SHA256 self-check that exits when the maker constant changes; it is now an attribution constant only (`MAKER`), so nothing in the code blocks modification or redistribution. `license_checker.py` validates the MIT LICENSE text/copyright notice (hard fail) and reports missing `__maker__`/`_protect` declarations as informational warnings.
+- **CI coverage gate**: measures all production modules (every `py-modules` entry plus `toolcase_core` and `apk_reverse_suite`, tests/examples/scripts omitted) and enforces per-module floors for security-critical modules via `scripts/check_coverage.py`.
+
 ## [5.5.2] - 2026-07-06
 
 ### Added — Unity Control & Token Efficiency

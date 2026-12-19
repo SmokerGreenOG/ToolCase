@@ -1,6 +1,6 @@
 # ToolCase API Reference
 
-> Generated from `tools_config.json` for ToolCase 5.5.0.
+> Generated from `tools_config.json` for ToolCase 5.5.4.
 > Regenerate with `python improve.py --generate-docs docs/API.md`.
 
 Generated: 2026-07-06T13:22:27+00:00
@@ -1319,7 +1319,7 @@ python git_workflow_checker.py <path>
 
 ## license_checker.py
 
-Controleert maker-attributie en beschermingsimports
+Controleert MIT-licentietekst en rapporteert maker-attributie
 
 - Category: Config & Docs
 - Type: Validate

@@ -14,7 +14,7 @@ setlocal enabledelayedexpansion
 echo.
 echo ╔══════════════════════════════════════════════════════════════╗
 echo ║      ToolCase v5.4.2 — Windows Installer                   ║
-echo ║      62 tools · 10 safety rules · RSI v2.0 · safe_run      ║
+echo ║      63 tools · 10 safety rules · RSI v2.0 · safe_run      ║
 echo ║      Maker: SmokerGreenOG                                  ║
 echo ╚══════════════════════════════════════════════════════════════╝
 echo.
@@ -179,7 +179,7 @@ echo ╔════════════════════════
 echo ║      ✅ ToolCase v5.4.2 — Installation Complete             ║
 echo ╠══════════════════════════════════════════════════════════════╣
 echo ║  📍 %TC_DIR%
-echo ║  🛠  62 tools · 10 safety rules · RSI v2.0
+echo ║  🛠  63 tools · 10 safety rules · RSI v2.0
 echo ║  🔒 safe_run executor · workspace containment
 echo ║  🌐  EN/NL/DE i18n
 echo ║                                                              ║
