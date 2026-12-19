@@ -321,6 +321,237 @@ def build_result(
     return base
 
 
+def limit_result(
+    envelope: dict[str, Any],
+    *,
+    max_items: int = DEFAULT_MAX_ITEMS,
+    max_chars: int = DEFAULT_MAX_CHARS,
+) -> dict[str, Any]:
+    """Apply the central output limits to an existing ``toolcase.result/v1``
+    envelope, e.g. one printed by a plugin.
+
+    Envelopes that already fit ``max_items`` and ``max_chars`` are returned
+    unchanged.  Oversized envelopes are trimmed with the same priorities as
+    ``build_result`` (shorten strings, cap findings, drop data, then reduce
+    findings), while also bounding plugin-specific metadata and extra
+    top-level fields.  Any trimming sets ``meta.truncated`` and adds a hint.
+    """
+    if not isinstance(envelope, dict) or envelope.get("schema") != SCHEMA:
+        return envelope
+    try:
+        max_items = max(0, int(max_items))
+    except (TypeError, ValueError):
+        max_items = DEFAULT_MAX_ITEMS
+    try:
+        max_chars = max(256, int(max_chars))
+    except (TypeError, ValueError):
+        max_chars = DEFAULT_MAX_CHARS
+
+    raw_findings_value = envelope.get("findings")
+    raw_findings = raw_findings_value if isinstance(raw_findings_value, list) else []
+    if len(raw_findings) <= max_items and len(compact_json(envelope)) <= max_chars:
+        return envelope
+
+    tool = str(envelope.get("tool") or "tool")
+    if len(tool) > 80:
+        tool = tool[:79] + "…"
+    raw_status = envelope.get("status")
+    if isinstance(raw_status, str) and raw_status in VALID_STATUSES:
+        status = raw_status
+    elif raw_findings:
+        status = "findings"
+    else:
+        status = "ok"
+    try:
+        exit_code = int(envelope.get("exit_code", 0))
+    except (TypeError, ValueError):
+        exit_code = 0
+
+    raw_meta = envelope.get("meta")
+    meta_in = raw_meta if isinstance(raw_meta, dict) else {}
+    try:
+        declared_total = int(meta_in.get("findings_total", len(raw_findings)))
+    except (TypeError, ValueError):
+        declared_total = len(raw_findings)
+    total = max(len(raw_findings), max(0, declared_total))
+
+    candidates = []
+    for item in raw_findings[:max_items]:
+        shrunk, _changed = _shrink(item)
+        candidates.append(shrunk)
+
+    data_value = envelope.get("data")
+    if data_value is not None:
+        data_value, _changed = _shrink(data_value)
+
+    meta_details: dict[str, Any] = {}
+    for key, value in meta_in.items():
+        if key in ("findings_total", "findings_returned", "truncated",
+                   "tokens_estimate", "token_method"):
+            continue
+        shrunk, _changed = _shrink(value)
+        meta_details[str(key)] = shrunk
+
+    core_keys = {
+        "schema", "tool", "status", "exit_code", "summary",
+        "findings", "data", "meta", "error", "hint",
+    }
+    extras: dict[str, Any] = {}
+    for key, value in envelope.items():
+        if key in core_keys:
+            continue
+        shrunk, _changed = _shrink(value)
+        extras[str(key)] = shrunk
+
+    raw_error = envelope.get("error")
+    error_text = _first_line(str(raw_error)) if raw_error is not None else ""
+    raw_summary = envelope.get("summary")
+    base_summary = raw_summary.strip() if isinstance(raw_summary, str) else ""
+    if not base_summary:
+        base_summary = f"{tool}: {status}"
+    suffix = " (truncated by server)"
+    summary_limit = max(0, MAX_STRING_CHARS - len(suffix))
+    if len(base_summary) > summary_limit:
+        base_summary = base_summary[: max(0, summary_limit - 1)] + ("…" if summary_limit else "")
+    summary_text = base_summary + suffix
+    server_hint = (
+        f"Output exceeded the MCP server limits (max_items={max_items}, "
+        f"max_chars={max_chars}) and was trimmed. Raise --max-items / "
+        "--max-chars or narrow the request for more."
+    )
+
+    def make(
+        items: list[Any],
+        *,
+        include_data: bool,
+        include_extras: bool,
+        include_meta_details: bool,
+        summary: str = summary_text,
+        hint: str = server_hint,
+    ) -> dict[str, Any]:
+        meta: dict[str, Any] = {
+            "findings_total": total,
+            "findings_returned": len(items),
+            "truncated": True,
+        }
+        if include_meta_details:
+            meta.update(meta_details)
+        result: dict[str, Any] = {
+            "schema": SCHEMA,
+            "tool": tool,
+            "status": status,
+            "exit_code": exit_code,
+            "summary": summary,
+            "findings": items,
+            "data": data_value if include_data else None,
+            "meta": meta,
+        }
+        if include_extras:
+            result.update(extras)
+        if error_text:
+            result["error"] = error_text
+        if hint:
+            result["hint"] = hint
+        return result
+
+    def fits(candidate: dict[str, Any]) -> bool:
+        return len(compact_json(candidate)) <= max_chars - _TOKENS_RESERVE
+
+    include_data = data_value is not None
+    include_extras = bool(extras)
+    include_meta_details = bool(meta_details)
+    base = make(
+        candidates,
+        include_data=include_data,
+        include_extras=include_extras,
+        include_meta_details=include_meta_details,
+    )
+    if not fits(base) and include_data:
+        include_data = False
+        base = make(
+            candidates,
+            include_data=False,
+            include_extras=include_extras,
+            include_meta_details=include_meta_details,
+        )
+    if not fits(base) and include_extras:
+        include_extras = False
+        base = make(
+            candidates,
+            include_data=include_data,
+            include_extras=False,
+            include_meta_details=include_meta_details,
+        )
+    if not fits(base) and include_meta_details:
+        include_meta_details = False
+        base = make(
+            candidates,
+            include_data=include_data,
+            include_extras=False,
+            include_meta_details=False,
+        )
+    if not fits(base):
+        lo, hi = 0, len(candidates)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            trial = make(
+                candidates[:mid],
+                include_data=False,
+                include_extras=False,
+                include_meta_details=False,
+            )
+            if fits(trial):
+                lo = mid
+            else:
+                hi = mid - 1
+        base = make(
+            candidates[:lo],
+            include_data=False,
+            include_extras=False,
+            include_meta_details=False,
+        )
+    if not fits(base):
+        # Very small --max-chars: shorten the remaining text fields.
+        for limit in (120, 40, 0):
+            if limit:
+                trimmed = base_summary[: max(0, limit - len(suffix))] + suffix
+            else:
+                trimmed = suffix.strip()
+            trial = make(
+                [],
+                include_data=False,
+                include_extras=False,
+                include_meta_details=False,
+                summary=trimmed,
+                hint="Truncated to fit --max-chars; narrow the request.",
+            )
+            if fits(trial):
+                base = trial
+                break
+
+    encoded = compact_json(base)
+    tokens, method = estimate_tokens(encoded)
+    base["meta"]["tokens_estimate"] = tokens
+    base["meta"]["token_method"] = method
+    for key in ("hint", "summary", "error"):
+        if len(compact_json(base)) <= max_chars:
+            break
+        if key not in base:
+            continue
+        over = len(compact_json(base)) - max_chars
+        text = str(base.get(key, ""))
+        keep = len(text) - over - 1
+        if keep <= 0:
+            base.pop(key, None)
+        else:
+            base[key] = text[:keep] + "…"
+    if len(compact_json(base)) > max_chars:
+        # Last resort for an unusually tight --max-chars: drop token metadata.
+        base["meta"].pop("tokens_estimate", None)
+        base["meta"].pop("token_method", None)
+    return base
+
+
 def emit(result: dict, stream: Optional[TextIO] = None) -> None:
     """Write one compact JSON line to the stream (stdout by default)."""
     out = stream if stream is not None else sys.stdout

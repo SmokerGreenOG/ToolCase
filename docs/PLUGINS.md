@@ -181,13 +181,19 @@ Exposure rules:
 - Read-only MCP server (default): a plugin tool is exposed only when
   `read_only` is `True`. Write plugin tools are hidden.
 - `--allow-write` MCP server: read-only and write plugin tools are exposed.
+- `--allow-write-tool TOOL` (repeatable) or `TOOLCASE_MCP_ALLOW_WRITE_TOOLS`:
+  exposes only the named write tool(s) in addition to the default read-only
+  set. A read-only tool name or unknown name is rejected. This is separate
+  from `--allow-write`, which still exposes every write tool.
 - `--tools` / `only_tools` accepts plugin MCP names or `plugin:<name>:<tool>`
   script ids (case-insensitive). Requesting a write plugin tool in read-only
-  mode raises `ValueError` (the CLI prints the reason and exits 2).
+  mode without `--allow-write-tool` raises `ValueError` (the CLI prints the
+  reason and exits 2).
 - When the server was created with `allow_write=True`, `--allow-write` is
-  appended to every plugin subprocess argv (for any `plugin:` spec). In
-  read-only mode the flag is never appended. The plugin must honour the flag
-  to protect its own write operations.
+  appended to every plugin subprocess argv (for any `plugin:` spec). With
+  granular `--allow-write-tool`, the flag is appended only for those named
+  write specs. Read-only plugin calls never receive it. The plugin must honour
+  the flag to protect its own write operations.
 - `timeout` is passed to `subprocess.run` as the tool timeout.
 
 ## Error handling and issues
@@ -201,6 +207,7 @@ Exposure rules:
 
 | Code | Cause | Effect |
 |------|-------|--------|
+| `PLUGIN_NOT_TRUSTED` | Plugin name is not in `TOOLCASE_TRUSTED_PLUGINS` | Plugin skipped before `load()`; module is never imported |
 | `PLUGIN_LOAD_FAILED` | `entry_point.load()` raised | Plugin skipped |
 | `PLUGIN_API_VERSION` | `PLUGIN_API_VERSION` missing or not `1` | Plugin skipped |
 | `PLUGIN_INTERFACE_INCOMPLETE` | `tool_entries` or `build_command` missing/not callable | Plugin skipped |
@@ -217,6 +224,16 @@ by `toolcase_core.registry`; built-in entries are never replaced.
 - **Plugins are trusted code.** Loading a plugin imports and executes its
   module inside the ToolCase / MCP server process with your user privileges.
   Install only plugins you trust.
+- **Optional trusted-plugin allowlist.** Set `TOOLCASE_TRUSTED_PLUGINS` to a
+  comma-separated list of entry point names (case-insensitive) before starting
+  ToolCase or the MCP server to load only those plugins. Entry points not on
+  the list are skipped with a `PLUGIN_NOT_TRUSTED` issue *before*
+  `entry_point.load()` is called, so their code never runs. When the variable
+  is unset or empty, every discovered plugin is loaded as before
+  (backwards-compatible default). Programmatic callers can pass
+  `trusted_plugins=[...]` to `load_plugins()` / `loaded_plugins()`; an explicit
+  empty list trusts nothing. Because `mcp_specs` discovers plugins at import
+  time, set the environment variable before the process starts.
 - **No installation or updates.** ToolCase discovers installed entry points
   via `importlib.metadata`; it never installs, downloads or auto-updates
   plugins.
@@ -229,12 +246,19 @@ by `toolcase_core.registry`; built-in entries are never replaced.
   shell. `build_command` must return an argv list; do not interpolate values
   into a single string.
 - **Write permission.** Read-only mode never exposes `read_only: false` plugin
-  tools and never appends `--allow-write`. In write mode the flag is forwarded
-  to plugin subprocesses only; enforcement inside the plugin is the plugin's
+  tools and never appends `--allow-write`; `--allow-write-tool NAME` enables
+  only that named write tool. In full write mode the flag is forwarded to
+  plugin subprocesses; with granular permissions it is forwarded only for the
+  named write plugin specs. Enforcement inside the plugin remains the plugin's
   responsibility.
-- **Output size.** When a plugin prints a valid `toolcase.result/v1` envelope
-  it is returned as-is; the server's `--max-items` / `--max-chars` limits are
-  not applied to it. Plugins must bound their own output.
+- **Output size.** Every valid `toolcase.result/v1` envelope printed by a
+  plugin passes through the server's central `--max-items` / `--max-chars`
+  bounds (`toolcase_core.output.limit_result`). Envelopes that fit are returned
+  unchanged; oversized envelopes are trimmed deterministically (strings
+  shortened, plugin metadata/extras dropped as needed, findings capped) with
+  `meta.truncated=true`, `meta.findings_total`/`findings_returned` updated and
+  a `hint` naming the limits. Plugins should still bound their own output, but
+  a large valid JSON envelope can no longer bypass the MCP output limits.
 
 ## How to verify
 
@@ -245,8 +269,12 @@ python -m toolcase_core.mcp_server --help
 # Exposed tool list as JSON (plugin tools appear when installed)
 python -m toolcase_core.mcp_server --print-config --tools my_scan
 
-# Write plugin tools require --allow-write
+# Write plugin tools require --allow-write, or just the named tool:
 python -m toolcase_core.mcp_server --print-config --allow-write --tools my_write_tool
+python -m toolcase_core.mcp_server --print-config --allow-write-tool my_write_tool
+
+# Restrict plugin discovery to trusted entry point names (before import)
+TOOLCASE_TRUSTED_PLUGINS=my_tools python -m toolcase_core.mcp_server --print-config
 
 # Inspect discovered plugins and load issues
 python -c "from toolcase_core import plugins; r = plugins.loaded_plugins(refresh=True); print([p.name for p in r.plugins]); print(r.issues)"
@@ -267,7 +295,10 @@ python -m pytest -q tests/test_plugins.py
   the Python process); tests that patch plugins must rebuild both dicts.
 - `plugins.loaded_plugins()` caches the discovery result per process.
   `loaded_plugins(refresh=True)` runs discovery again; `load_plugins()` always
-  performs a fresh discovery.
+  performs a fresh discovery. Passing `trusted_plugins` explicitly also runs
+  discovery again so a previously cached permissive result cannot bypass a
+  later allowlist. The trusted-plugin allowlist is read when discovery runs;
+  restart the process after changing `TOOLCASE_TRUSTED_PLUGINS`.
 - Discovery only sees distributions installed in the active Python environment
   (`importlib.metadata` entry point group `toolcase.tools`). There is no
   remote plugin index or install command.

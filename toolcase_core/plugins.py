@@ -20,17 +20,26 @@ current interpreter and never uses a shell.
 Plugins are discovered at runtime; a broken plugin is skipped with an issue
 entry and never prevents ToolCase from starting or serving its built-in
 tools.  ToolCase never installs plugins by itself.
+
+Plugin imports execute third-party code with the current user's privileges.
+The optional allowlist in ``TOOLCASE_TRUSTED_PLUGINS`` (comma-separated entry
+point names) restricts discovery to those plugins; untrusted entry points are
+skipped with a ``PLUGIN_NOT_TRUSTED`` issue *before* ``entry_point.load()`` is
+called.  When the variable is unset or empty, all discovered plugins are
+loaded (backwards-compatible default).
 """
 from __future__ import annotations
 
 import importlib
 import importlib.metadata
+import os
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 PLUGIN_ENTRY_POINT_GROUP = "toolcase.tools"
 PLUGIN_API_VERSION = 1
 PLUGIN_SCRIPT_PREFIX = "plugin:"
+ENV_TRUSTED_PLUGINS = "TOOLCASE_TRUSTED_PLUGINS"
 _PARAM_TYPES = ("string", "integer", "boolean", "array")
 
 
@@ -187,8 +196,38 @@ def _validate_entry(raw: Any, *, plugin: LoadedPlugin) -> tuple[dict[str, Any] |
     return entry, None
 
 
-def load_plugins(entry_points: Iterable[Any] | None = None) -> PluginLoadResult:
-    """Load and validate plugins from ``entry_points`` (or real discovery)."""
+def _parse_trusted_names(value: str | Iterable[str] | None) -> set[str] | None:
+    """Normalise a trusted-plugin allowlist.
+
+    ``None`` means "use the environment" (unset or blank -> no allowlist).
+    An explicitly passed empty iterable is an allowlist that trusts nothing.
+    """
+    if value is None:
+        raw = os.environ.get(ENV_TRUSTED_PLUGINS)
+        if raw is None:
+            return None
+        names = {part.strip().casefold() for part in raw.split(",") if part.strip()}
+        return names or None
+    if isinstance(value, str):
+        parts = value.split(",")
+    else:
+        parts = [str(part) for part in value]
+    return {part.strip().casefold() for part in parts if part.strip()}
+
+
+def load_plugins(
+    entry_points: Iterable[Any] | None = None,
+    *,
+    trusted_plugins: Iterable[str] | str | None = None,
+) -> PluginLoadResult:
+    """Load and validate plugins from ``entry_points`` (or real discovery).
+
+    When ``trusted_plugins`` is given, only entry points whose names are in
+    that allowlist are imported.  When it is omitted, the optional
+    ``TOOLCASE_TRUSTED_PLUGINS`` environment variable is used; if that is
+    unset or empty, every discovered plugin is loaded as before.
+    """
+    trusted = _parse_trusted_names(trusted_plugins)
     candidates = list(entry_points) if entry_points is not None else list(_entry_points())
     result = PluginLoadResult()
     seen_names: set[str] = set()
@@ -200,6 +239,17 @@ def load_plugins(entry_points: Iterable[Any] | None = None) -> PluginLoadResult:
     for entry_point in ordered:
         plugin_label = str(getattr(entry_point, "name", "") or "plugin")
         distribution = _distribution_name(entry_point)
+        if trusted is not None and plugin_label.casefold() not in trusted:
+            result.issues.append(
+                _issue(
+                    "PLUGIN_NOT_TRUSTED",
+                    f"plugin '{plugin_label}' is not in the trusted plugins list "
+                    f"({ENV_TRUSTED_PLUGINS}); skipped without loading",
+                    plugin=plugin_label,
+                    distribution=distribution,
+                )
+            )
+            continue
         try:
             module = entry_point.load()
         except Exception as exc:
@@ -302,11 +352,18 @@ def load_plugins(entry_points: Iterable[Any] | None = None) -> PluginLoadResult:
 _CACHED: PluginLoadResult | None = None
 
 
-def loaded_plugins(*, refresh: bool = False) -> PluginLoadResult:
+def loaded_plugins(
+    *,
+    refresh: bool = False,
+    trusted_plugins: Iterable[str] | str | None = None,
+) -> PluginLoadResult:
     """Cached plugin discovery for registry and MCP spec building."""
     global _CACHED
-    if _CACHED is None or refresh:
-        _CACHED = load_plugins()
+    if _CACHED is None or refresh or trusted_plugins is not None:
+        if trusted_plugins is None:
+            _CACHED = load_plugins()
+        else:
+            _CACHED = load_plugins(trusted_plugins=trusted_plugins)
     return _CACHED
 
 
