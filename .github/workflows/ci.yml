@@ -64,8 +64,8 @@ jobs:
       - name: Dry-run self-improve
         shell: pwsh
         run: |
-          $outfile = Join-Path $env:TEMP "si_output.json"
-          $errfile = Join-Path $env:TEMP "si_error.log"
+          $outfile = Join-Path ([System.IO.Path]::GetTempPath()) "si_output.json"
+          $errfile = Join-Path ([System.IO.Path]::GetTempPath()) "si_error.log"
           $env:PYTHONIOENCODING = "utf-8"
           python self_improve_loop.py tests/self_improve_smoke --cycles 1 --dry-run --json --no-report 1> $outfile 2> $errfile
           $EXIT = $LASTEXITCODE

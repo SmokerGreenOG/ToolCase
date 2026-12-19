@@ -172,7 +172,7 @@ class TestSelfImproveCore(unittest.TestCase):
             inner = Path(tmp) / "test.py"
             inner.write_text("x=1")
             result = sm.within_workspace(inner)
-            self.assertEqual(result, inner)
+            self.assertEqual(result, inner.resolve())
 
     def test_safety_manager_outside_workspace_blocked(self) -> None:
         """SafetyManager should block paths outside workspace."""
