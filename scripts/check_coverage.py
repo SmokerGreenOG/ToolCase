@@ -20,11 +20,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-OVERALL_FLOOR = 10.0
+OVERALL_FLOOR = 11.0
 
 # Per-module minimum coverage (%) for security-critical and reliability-critical
 # modules. Measured with `pytest --cov=. --cov-config=.coveragerc --cov-branch`.
 CRITICAL_FLOORS: dict[str, float] = {
+    "toolcase_core/output.py": 75.0,
     "safe_run.py": 59.0,
     "safe_delete.py": 76.0,
     "security_scan.py": 49.0,

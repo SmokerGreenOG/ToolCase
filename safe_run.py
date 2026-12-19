@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-safe_run.py — Central safe subprocess executor for ToolCase v5.5.4.
+safe_run.py — Central safe subprocess executor for ToolCase v5.6.0.
 
 Drop-in replacement for subprocess.run() that enforces:
   1. Workspace containment — commands must target files within workspace

@@ -1,0 +1,112 @@
+{
+  "schema": "toolcase.benchmark/v1",
+  "generated_at": "2026-12-19T11:57:06Z",
+  "platform": {
+    "python": "3.14.3",
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "method": {
+    "token_estimator": "estimate:chars/4",
+    "baseline": "concatenated fixture source files an agent would read without ToolCase",
+    "tool_tokens": "stdout size of one compact toolcase.result/v1 envelope",
+    "time": "wall-clock local subprocess time; LLM inference time is not measured",
+    "runs_per_scenario": 3,
+    "max_chars": 6000,
+    "max_items": 20
+  },
+  "fixture": {
+    "files": 12,
+    "baseline_tokens_per_task": 2238,
+    "baseline_read_ms": 8.91
+  },
+  "scenarios": [
+    {
+      "name": "security_scan",
+      "command": "D:\\Hermes\\cache\\scratch\\toolcase_work\\venv\\Scripts\\python.exe improve.py --json --max-items 20 --max-chars 6000 --security-scan D:\\Temp\\toolcase-bench-j7x0sex0",
+      "runs": 3,
+      "exit_code": 3,
+      "schema": "toolcase.result/v1",
+      "status": "findings",
+      "tool_time_ms_median": 364.0,
+      "tool_time_ms_min": 361.4,
+      "tool_time_ms_max": 401.5,
+      "tool_tokens": 295,
+      "token_method": "estimate:chars/4",
+      "baseline_tokens": 2238,
+      "baseline_token_reduction_percent": 86.8,
+      "findings_total": 3,
+      "envelope_chars": 1178,
+      "truncated": false,
+      "within_budget": true
+    },
+    {
+      "name": "todo_tracker",
+      "command": "D:\\Hermes\\cache\\scratch\\toolcase_work\\venv\\Scripts\\python.exe improve.py --json --max-items 20 --max-chars 6000 --todo-tracker D:\\Temp\\toolcase-bench-j7x0sex0",
+      "runs": 3,
+      "exit_code": 0,
+      "schema": "toolcase.result/v1",
+      "status": "findings",
+      "tool_time_ms_median": 359.2,
+      "tool_time_ms_min": 357.6,
+      "tool_time_ms_max": 396.2,
+      "tool_tokens": 726,
+      "token_method": "estimate:chars/4",
+      "baseline_tokens": 2238,
+      "baseline_token_reduction_percent": 67.6,
+      "findings_total": 9,
+      "envelope_chars": 2904,
+      "truncated": false,
+      "within_budget": true
+    },
+    {
+      "name": "complexity",
+      "command": "D:\\Hermes\\cache\\scratch\\toolcase_work\\venv\\Scripts\\python.exe improve.py --json --max-items 20 --max-chars 6000 --complexity D:\\Temp\\toolcase-bench-j7x0sex0",
+      "runs": 3,
+      "exit_code": 0,
+      "schema": "toolcase.result/v1",
+      "status": "ok",
+      "tool_time_ms_median": 370.1,
+      "tool_time_ms_min": 357.1,
+      "tool_time_ms_max": 380.3,
+      "tool_tokens": 1265,
+      "token_method": "estimate:chars/4",
+      "baseline_tokens": 2238,
+      "baseline_token_reduction_percent": 43.5,
+      "findings_total": 0,
+      "envelope_chars": 5058,
+      "truncated": false,
+      "within_budget": true
+    },
+    {
+      "name": "core_scan",
+      "command": "D:\\Hermes\\cache\\scratch\\toolcase_work\\venv\\Scripts\\python.exe improve.py --json --max-items 20 --max-chars 6000 --core-scan D:\\Temp\\toolcase-bench-j7x0sex0",
+      "runs": 3,
+      "exit_code": 3,
+      "schema": "toolcase.result/v1",
+      "status": "findings",
+      "tool_time_ms_median": 1468.1,
+      "tool_time_ms_min": 1449.3,
+      "tool_time_ms_max": 1510.7,
+      "tool_tokens": 1479,
+      "token_method": "estimate:chars/4",
+      "baseline_tokens": 2238,
+      "baseline_token_reduction_percent": 33.9,
+      "findings_total": 18,
+      "envelope_chars": 5916,
+      "truncated": false,
+      "within_budget": true
+    }
+  ],
+  "totals": {
+    "scenarios": 4,
+    "baseline_tokens_all_scenarios": 8952,
+    "tool_tokens_all_scenarios": 3765,
+    "token_reduction_percent": 57.9,
+    "tool_time_ms_sum": 2561.4
+  },
+  "limitations": [
+    "LLM inference latency and provider cost are not measured.",
+    "Baseline token count is a fixed proxy: reading all fixture source files.",
+    "Results depend on fixture size and the chosen max-items/max-chars budget."
+  ]
+}

@@ -1,7 +1,7 @@
 ---
 name: toolcase-self-improve
-description: "ToolCase v5.5.4 — 63 tools, RSI 2.0 met safe_run executor. Full autonomous code health workflow met dark-themed dashboard."
-version: 5.5.4
+description: "ToolCase v5.6.0 — 63 tools, MCP server, JSON envelope, RSI 2.0 met safe_run executor. Full autonomous code health workflow met dark-themed dashboard."
+version: 5.6.0
 author: SmokerGreenOG
 metadata:
   hermes:

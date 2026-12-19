@@ -40,7 +40,7 @@ Gebruik:
   python unity_control.py --bridge-create-asset --type script --name MyScript
   python unity_control.py --bridge-info [--port 9876]
 
-ToolCase v5.5.4 — Unity Editor control
+ToolCase v5.6.0 — Unity Editor control
 """
 
 __maker__ = "SmokerGreenOG"
