@@ -42,6 +42,22 @@ ToolCase is a portable code improvement toolkit for **AI agents** (Hermes, Claud
 
 ---
 
+## 🤖 Built for AI agents
+
+**Built for AI agents. Proven in daily development.**
+
+ToolCase is an open-source toolkit designed to extend the capabilities of AI coding agents.
+
+Developed and actively used by its creator with both OpenAI Codex and Hermes since its inception, ToolCase is continuously improved through real-world development workflows.
+
+- 63 integrated tools
+- MIT licensed
+- No additional AI subscription required
+- Designed for autonomous development workflows
+- Built around practical experience, not theoretical use cases
+
+---
+
 ## 🖥️ Quick Start
 
 ```bash
