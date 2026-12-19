@@ -2,6 +2,17 @@
 
 All notable changes to ToolCase are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Optional plugin interface** (`toolcase_core/plugins.py`): third-party Python distributions can advertise ToolCase tools through the `toolcase.tools` entry point group (`PLUGIN_API_VERSION = 1`, `tool_entries()`, `build_command(tool_name, arguments)`). Plugin entries are appended to the registry without shadowing built-ins, mapped to MCP `ToolSpec`s (`plugin:<name>:<tool>` script ids, read-only plugin tools exposed by default, `--allow-write` forwarded to plugin subprocesses), and broken plugins are skipped with issue records. Documented in `docs/PLUGINS.md`; tests in `tests/test_plugins.py`.
+
+### Changed
+
+- `toolcase_core/registry.py`, `toolcase_core/mcp_specs.py` and `toolcase_core/mcp_server.py` include optional plugin entries, specs and plugin write-mode forwarding.
+- `ToolCaseMcpServer.call_tool` now catches `build_command()` failures from broken plugins and returns a `toolcase.result/v1` error envelope instead of letting the exception escape (matching its documented "never raises" contract).
+
 ## [5.6.0] — 2026-12-19
 
 ### Added
