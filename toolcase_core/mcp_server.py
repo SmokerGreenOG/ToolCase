@@ -53,6 +53,7 @@ class ToolCaseMcpServer:
         self,
         *,
         allow_write: bool = False,
+        allow_write_tools: Iterable[str] | None = None,
         task: str | None = None,
         paths: Iterable[str] | None = None,
         only_tools: Iterable[str] | None = None,
@@ -63,6 +64,28 @@ class ToolCaseMcpServer:
     ) -> None:
         self.root = Path(root) if root else registry.tool_root()
         self.allow_write = bool(allow_write)
+        self._granular_write_scripts: set[str] = set()
+        self.allow_write_tools: list[str] = []
+        requested_write_tools = [
+            str(t).strip() for t in (allow_write_tools or []) if str(t).strip()
+        ]
+        if requested_write_tools:
+            resolved_write = mcp_specs.resolve_tool_allowlist(requested_write_tools)
+            by_script = {spec.script: spec for spec in mcp_specs.SPECS.values()}
+            read_only_names = sorted(
+                by_script[script].mcp_name
+                for script in resolved_write
+                if by_script[script].read_only
+            )
+            if read_only_names:
+                raise ValueError(
+                    "Read-only tool(s) do not need --allow-write-tool: "
+                    + ", ".join(read_only_names)
+                )
+            self._granular_write_scripts = resolved_write
+            self.allow_write_tools = sorted(
+                by_script[script].mcp_name for script in resolved_write
+            )
         self.task = task or None
         self.paths = [str(p) for p in (paths or []) if str(p).strip()]
         self.limit = max(1, min(selector.MAX_LIMIT, int(limit)))
@@ -73,18 +96,21 @@ class ToolCaseMcpServer:
         self.protocol_version = DEFAULT_PROTOCOL
         self.selection: dict[str, Any] | None = None
 
-        allowed_scripts = (
-            set(mcp_specs.SCRIPT_TO_MCP)
-            if self.allow_write
-            else mcp_specs.default_exposed_scripts()
-        )
+        if self.allow_write:
+            allowed_scripts = set(mcp_specs.SCRIPT_TO_MCP)
+        else:
+            allowed_scripts = (
+                set(mcp_specs.default_exposed_scripts())
+                | self._granular_write_scripts
+            )
         requested: set[str] | None = None
         if only_tools:
             requested = mcp_specs.resolve_tool_allowlist([str(t) for t in only_tools])
             blocked = sorted(requested - allowed_scripts)
             if blocked:
                 raise ValueError(
-                    "Tool(s) not exposed in read-only mode (use --allow-write): "
+                    "Tool(s) not exposed in read-only mode "
+                    "(use --allow-write or --allow-write-tool): "
                     + ", ".join(blocked)
                 )
             allowed_scripts &= requested
@@ -177,8 +203,19 @@ class ToolCaseMcpServer:
         )
         if self.task:
             instructions += f" Task profile: {self.task} ({len(self.tools)} tools)."
-        if not self.allow_write:
-            instructions += " Read-only tools only; write tools require --allow-write."
+        if self.allow_write:
+            pass
+        elif self.allow_write_tools:
+            instructions += (
+                " Read-only tools plus explicitly allowed write tool(s): "
+                + ", ".join(self.allow_write_tools)
+                + "; other write tools require --allow-write or --allow-write-tool."
+            )
+        else:
+            instructions += (
+                " Read-only tools only; write tools require --allow-write "
+                "or --allow-write-tool."
+            )
         return {
             "protocolVersion": self.protocol_version,
             "capabilities": {"tools": {"listChanged": False}},
@@ -240,9 +277,11 @@ class ToolCaseMcpServer:
             return envelope
         script_path = self.root / argv[0]
         cmd = [sys.executable, str(script_path), *argv[1:]]
-        if spec.script.startswith("plugin:") and self.allow_write:
+        if spec.script.startswith("plugin:") and (
+            self.allow_write or spec.script in self._granular_write_scripts
+        ):
             # Plugins gate their own write operations; forward the server's
-            # write permission only when it was explicitly enabled.
+            # write permission only for an explicitly enabled write path.
             cmd.append("--allow-write")
         if argv[0] == "improve.py":
             # Keep gateway envelopes inside the server's token budget.
@@ -297,7 +336,9 @@ class ToolCaseMcpServer:
         rc = int(result.returncode)
         parsed, parsed_ok = tc_output.parse_json_output(stdout)
         if parsed_ok and isinstance(parsed, dict) and parsed.get("schema") == tc_output.SCHEMA:
-            return parsed
+            return tc_output.limit_result(
+                parsed, max_items=self.max_items, max_chars=self.max_chars
+            )
         payload = parsed if parsed_ok else None
         return tc_output.build_result(
             spec.mcp_name,
@@ -325,6 +366,7 @@ class ToolCaseMcpServer:
             "server": SERVER_NAME,
             "version": self.version,
             "allow_write": self.allow_write,
+            "allow_write_tools": list(self.allow_write_tools),
             "task": self.task,
             "paths": self.paths,
             "tools": [spec.mcp_name for spec in self._ordered_tools()],
@@ -376,6 +418,10 @@ def build_server_from_args(argv: list[str] | None = None) -> ToolCaseMcpServer:
         help="Also expose write/approval tools (default: read-only tools only).",
     )
     parser.add_argument(
+        "--allow-write-tool", action="append", default=[], metavar="TOOL",
+        help="Expose one write tool by MCP or script name (repeatable).",
+    )
+    parser.add_argument(
         "--task", default=os.environ.get("TOOLCASE_MCP_TASK") or None,
         help="Expose only tools selected for this task description.",
     )
@@ -412,8 +458,15 @@ def build_server_from_args(argv: list[str] | None = None) -> ToolCaseMcpServer:
         paths.extend(p for p in env_paths.split(os.pathsep) if p.strip())
     tools = [t.strip() for t in args.tools.split(",")] if args.tools else None
     allow_write = args.allow_write or _bool_env(os.environ.get("TOOLCASE_MCP_ALLOW_WRITE"))
+    allow_write_tools = list(args.allow_write_tool or [])
+    env_write_tools = os.environ.get("TOOLCASE_MCP_ALLOW_WRITE_TOOLS")
+    if env_write_tools:
+        allow_write_tools.extend(
+            part.strip() for part in env_write_tools.split(",") if part.strip()
+        )
     server = ToolCaseMcpServer(
         allow_write=allow_write,
+        allow_write_tools=allow_write_tools,
         task=args.task,
         paths=paths,
         only_tools=tools,

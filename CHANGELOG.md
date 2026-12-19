@@ -7,10 +7,15 @@ All notable changes to ToolCase are documented in this file.
 ### Added
 
 - **Optional plugin interface** (`toolcase_core/plugins.py`): third-party Python distributions can advertise ToolCase tools through the `toolcase.tools` entry point group (`PLUGIN_API_VERSION = 1`, `tool_entries()`, `build_command(tool_name, arguments)`). Plugin entries are appended to the registry without shadowing built-ins, mapped to MCP `ToolSpec`s (`plugin:<name>:<tool>` script ids, read-only plugin tools exposed by default, `--allow-write` forwarded to plugin subprocesses), and broken plugins are skipped with issue records. Documented in `docs/PLUGINS.md`; tests in `tests/test_plugins.py`.
+- **Trusted plugin allowlist** (`TOOLCASE_TRUSTED_PLUGINS`): optional comma-separated entry point names; untrusted plugins are skipped with a `PLUGIN_NOT_TRUSTED` issue before `entry_point.load()` so their code is never imported. Unset/empty keeps the previous load-all behavior; `load_plugins(..., trusted_plugins=[...])` is available programmatically.
+- **Per-write-operation MCP permission** (`--allow-write-tool TOOL`, `TOOLCASE_MCP_ALLOW_WRITE_TOOLS`): exposes only the named write tool(s) alongside the default read-only set, without enabling all write tools; rejects read-only/unknown names and forwards `--allow-write` to plugin subprocesses only for the permitted write spec.
+- **Plugin JSON output limits**: valid `toolcase.result/v1` envelopes printed by plugins now pass through `toolcase_core.output.limit_result` and honour the server's `--max-items` / `--max-chars` bounds (strings shortened, plugin metadata/extras dropped as needed, findings capped, `meta.truncated=true`, hint added). Fitting envelopes stay unchanged.
 
 ### Changed
 
 - `toolcase_core/registry.py`, `toolcase_core/mcp_specs.py` and `toolcase_core/mcp_server.py` include optional plugin entries, specs and plugin write-mode forwarding.
+- `toolcase_core/plugins.py` discovery accepts the optional `TOOLCASE_TRUSTED_PLUGINS` allowlist; `ToolCaseMcpServer` accepts `allow_write_tools` for per-operation write permission; `toolcase_core/output.py` adds `limit_result()` used by the MCP server for plugin JSON envelopes.
+- `docs/PLUGINS.md` and `docs/MCP.md` document the trust allowlist, per-write-operation permission and central plugin output limits.
 - `ToolCaseMcpServer.call_tool` now catches `build_command()` failures from broken plugins and returns a `toolcase.result/v1` error envelope instead of letting the exception escape (matching its documented "never raises" contract).
 
 ## [5.6.0] — 2026-12-19

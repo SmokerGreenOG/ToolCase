@@ -41,8 +41,10 @@ class FakeEntryPoint:
         self.dist = dist if dist is not None else FakeDist()
         self._module = module
         self._error = error
+        self.load_calls = 0
 
     def load(self):
+        self.load_calls += 1
         if self._error is not None:
             raise self._error
         return self._module
@@ -356,6 +358,55 @@ def test_load_plugins_entry_timeout_falls_back_to_default():
     result = plugins.load_plugins([make_ep("timeouts", entries)])
     assert result.issues == []
     assert [entry["timeout"] for entry in result.entries] == [120, 120, 120, 120, 60]
+
+
+def test_load_plugins_trusted_allowlist_skips_without_loading(monkeypatch):
+    trusted = make_ep("trusted", _fake_entries())
+    untrusted = make_ep("untrusted", _fake_entries())
+    monkeypatch.setenv(plugins.ENV_TRUSTED_PLUGINS, "trusted")
+
+    result = plugins.load_plugins([trusted, untrusted])
+
+    assert [plugin.name for plugin in result.plugins] == ["trusted"]
+    assert trusted.load_calls == 1
+    assert untrusted.load_calls == 0
+    assert [issue["code"] for issue in result.issues] == ["PLUGIN_NOT_TRUSTED"]
+    assert result.issues[0]["plugin"] == "untrusted"
+    assert "TOOLCASE_TRUSTED_PLUGINS" in result.issues[0]["message"]
+    assert all(entry["plugin"] == "trusted" for entry in result.entries)
+
+
+def test_load_plugins_trusted_allowlist_is_casefolded_and_optional(monkeypatch):
+    ep = make_ep("FakePlug", _fake_entries())
+    monkeypatch.delenv(plugins.ENV_TRUSTED_PLUGINS, raising=False)
+    assert len(plugins.load_plugins([ep]).plugins) == 1
+
+    monkeypatch.setenv(plugins.ENV_TRUSTED_PLUGINS, "  ")
+    assert len(plugins.load_plugins([ep]).plugins) == 1
+
+    monkeypatch.setenv(plugins.ENV_TRUSTED_PLUGINS, " other, FAKEPLUG ")
+    assert len(plugins.load_plugins([ep]).plugins) == 1
+
+    denied = plugins.load_plugins([ep], trusted_plugins=[])
+    assert denied.plugins == []
+    assert denied.issues[0]["code"] == "PLUGIN_NOT_TRUSTED"
+
+
+def test_loaded_plugins_passes_explicit_trusted_allowlist(monkeypatch):
+    result = PluginLoadResult()
+    calls = []
+
+    def fake_load_plugins(entry_points=None, *, trusted_plugins=None):
+        calls.append(trusted_plugins)
+        return result
+
+    monkeypatch.setattr(plugins, "_CACHED", None)
+    monkeypatch.setattr(plugins, "load_plugins", fake_load_plugins)
+
+    assert plugins.loaded_plugins(trusted_plugins=[]) is result
+    assert plugins.loaded_plugins() is result
+    assert plugins.loaded_plugins(trusted_plugins="x") is result
+    assert calls == [[], "x"]
 
 
 def test_loaded_plugins_caches_discovery_until_refreshed(monkeypatch):
@@ -903,6 +954,160 @@ def test_call_tool_plugin_command_envelope_and_allow_write(plugin_env, monkeypat
     ]
     assert calls[3][1]["timeout"] == 45
     assert result["meta"]["plugin"] == FAKE_PLUGIN
+
+
+def test_server_granular_write_permission_limits_write_tools(plugin_env, monkeypatch):
+    plugin_env(fake_plugin_result())
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        tool = cmd[cmd.index("--tool") + 1]
+        return _CompletedProcess(
+            stdout=json.dumps(_fake_envelope(tool)), stderr="", returncode=0
+        )
+
+    monkeypatch.setattr(mcp_server.subprocess, "run", fake_run)
+    server = ToolCaseMcpServer(
+        allow_write_tools=["fake_write"], root=FAKE_ROOT
+    )
+    info = server.info()
+    assert info["allow_write"] is False
+    assert info["allow_write_tools"] == ["fake_write"]
+    assert "fake_write" in info["tools"]
+    assert "fake_read" in info["tools"]
+    assert "fake_ping" in info["tools"]
+    assert "safe_run" not in info["tools"]
+
+    write_spec = mcp_specs.SPECS["fake_write"]
+    env = server.call_tool(write_spec, {})
+    assert env["status"] == "ok"
+    assert calls[-1][-1] == "--allow-write"
+
+    read_spec = mcp_specs.SPECS["fake_read"]
+    server.call_tool(read_spec, {"target": "src"})
+    assert "--allow-write" not in calls[-1]
+
+    restricted = ToolCaseMcpServer(
+        allow_write_tools=["plugin:fakeplug:fake_write"],
+        only_tools=["fake_write"],
+    )
+    assert set(restricted.tools) == {"fake_write"}
+
+    with pytest.raises(ValueError, match="Read-only tool"):
+        ToolCaseMcpServer(allow_write_tools=["fake_read"])
+    with pytest.raises(ValueError, match="Unknown tool"):
+        ToolCaseMcpServer(allow_write_tools=["no_such_write_tool"])
+    with pytest.raises(ValueError, match="not exposed in read-only mode"):
+        ToolCaseMcpServer(only_tools=["safe_run"])
+
+
+def test_server_granular_write_permission_does_not_expose_other_writes(plugin_env):
+    entries = _fake_entries() + [
+        {
+            "name": "fake_write2",
+            "description": "Second fake write tool.",
+            "read_only": False,
+            "params": [],
+        }
+    ]
+    plugin_env(fake_plugin_result(entries=entries))
+    server = ToolCaseMcpServer(allow_write_tools=["fake_write"])
+    assert "fake_write" in server.tools
+    assert "fake_write2" not in server.tools
+
+
+def test_build_server_from_args_accepts_granular_write_permissions(
+    plugin_env, monkeypatch
+):
+    plugin_env(fake_plugin_result())
+    monkeypatch.delenv("TOOLCASE_MCP_ALLOW_WRITE", raising=False)
+    monkeypatch.delenv("TOOLCASE_MCP_ALLOW_WRITE_TOOLS", raising=False)
+    monkeypatch.delenv("TOOLCASE_MCP_TOOLS", raising=False)
+    server = mcp_server.build_server_from_args(
+        ["--allow-write-tool", "fake_write"]
+    )
+    assert server.allow_write is False
+    assert server.allow_write_tools == ["fake_write"]
+    assert "fake_write" in server.tools
+
+    monkeypatch.setenv("TOOLCASE_MCP_ALLOW_WRITE_TOOLS", "fake_write")
+    env_server = mcp_server.build_server_from_args([])
+    assert env_server.allow_write_tools == ["fake_write"]
+    assert "fake_write" in env_server.tools
+
+
+def test_call_tool_limits_plugin_json_envelopes(plugin_env, monkeypatch):
+    plugin_env(fake_plugin_result())
+    findings = [
+        {"id": index, "message": f"finding-{index} " + "x" * 200}
+        for index in range(12)
+    ]
+    oversized = _fake_envelope(
+        "fake_read",
+        status="findings",
+        summary="fake_read: 12 findings",
+        findings=findings,
+        data={"big": "y" * 5000, "items": list(range(200))},
+        meta={
+            "findings_total": 12,
+            "findings_returned": 12,
+            "truncated": False,
+            "plugin": FAKE_PLUGIN,
+            "blob": "z" * 3000,
+        },
+        extra_blob={"blob": "q" * 3000},
+    )
+    assert len(mcp_server.tc_output.compact_json(oversized)) > 1200
+    monkeypatch.setattr(
+        mcp_server.subprocess,
+        "run",
+        lambda cmd, **kwargs: _CompletedProcess(
+            stdout=json.dumps(oversized), stderr="", returncode=0
+        ),
+    )
+    server = ToolCaseMcpServer(root=FAKE_ROOT, max_items=3, max_chars=1200)
+    env = server.call_tool(mcp_specs.SPECS["fake_read"], {"target": "src"})
+
+    assert len(env["findings"]) <= 3
+    assert len(mcp_server.tc_output.compact_json(env)) <= 1200
+    assert env["meta"]["truncated"] is True
+    assert env["meta"]["findings_total"] == 12
+    assert env["meta"]["findings_returned"] == len(env["findings"])
+    assert "MCP server limits" in env["hint"]
+    assert "max_chars=1200" in env["hint"]
+    assert env["summary"].endswith("(truncated by server)")
+    assert isinstance(env["meta"].get("tokens_estimate"), int)
+
+
+def test_call_tool_caps_small_plugin_envelope_by_max_items(plugin_env, monkeypatch):
+    plugin_env(fake_plugin_result())
+    findings = [{"id": index} for index in range(5)]
+    envelope = _fake_envelope(
+        "fake_ping",
+        findings=findings,
+        data={"ok": True},
+        meta={
+            "findings_total": 5,
+            "findings_returned": 5,
+            "truncated": False,
+            "plugin": FAKE_PLUGIN,
+        },
+    )
+    monkeypatch.setattr(
+        mcp_server.subprocess,
+        "run",
+        lambda cmd, **kwargs: _CompletedProcess(
+            stdout=json.dumps(envelope), stderr="", returncode=0
+        ),
+    )
+    server = ToolCaseMcpServer(root=FAKE_ROOT, max_items=2, max_chars=6000)
+    env = server.call_tool(mcp_specs.SPECS["fake_ping"], {})
+    assert len(env["findings"]) == 2
+    assert env["meta"]["findings_total"] == 5
+    assert env["meta"]["findings_returned"] == 2
+    assert env["meta"]["truncated"] is True
+    assert "MCP server limits" in env["hint"]
 
 
 def test_plugin_tool_call_over_jsonrpc_roundtrip(plugin_env, monkeypatch):

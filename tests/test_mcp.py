@@ -94,6 +94,23 @@ def test_allow_write_exposes_all_63_tools():
     assert {"safe_run", "rollback", "command_guard", "agent_memory"} <= names
 
 
+def test_allow_write_tool_exposes_single_builtin_write_tool():
+    server = ToolCaseMcpServer(allow_write_tools=["safe_run"])
+    assert server.allow_write is False
+    assert server.allow_write_tools == ["safe_run"]
+    assert "safe_run" in server.tools
+    assert len(server.tools) == 43
+    assert "rollback" not in server.tools
+    assert server.info()["allow_write_tools"] == ["safe_run"]
+    restricted = ToolCaseMcpServer(
+        allow_write_tools=["safe_run"],
+        only_tools=["safe_run", "security_scan"],
+    )
+    assert set(restricted.tools) == {"safe_run", "security_scan"}
+    with pytest.raises(ValueError, match="Read-only tool"):
+        ToolCaseMcpServer(allow_write_tools=["security_scan"])
+
+
 def test_write_tool_requires_allow_write():
     with pytest.raises(ValueError):
         ToolCaseMcpServer(only_tools=["safe_run"])
