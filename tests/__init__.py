@@ -1,1 +1,1 @@
-"""Test suite for ToolCase v5.5.4 — core module tests."""
+"""Test suite for ToolCase v5.6.0 — core module tests."""

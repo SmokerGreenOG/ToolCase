@@ -1,6 +1,6 @@
-# ⚡ ToolCase v5.5.4 — AI Agent Code Toolkit
+# ⚡ ToolCase v5.6.0 — AI Agent Code Toolkit
 
-[![Version](https://img.shields.io/badge/version-5.5.4-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
+[![Version](https://img.shields.io/badge/version-5.6.0-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square)](LICENSE)
 [![Hermes](https://img.shields.io/badge/hermes--agent-ready-06b6d4?style=flat-square)]()
@@ -78,7 +78,57 @@ python unity_control.py --compile-check "C:/path/to/project"
 
 # Unity live bridge (requires HermesBridge.cs in project)
 python unity_control.py --bridge-scene
+
+# Uniform, token-bounded JSON result for any dispatched tool (schema toolcase.result/v1)
+python improve.py --json --command-guard "ls -la"
+python improve.py --json --max-items 10 --max-chars 4000 --security-scan .
 ```
+
+### Uniform JSON results (`--json`)
+
+`improve.py --json` wraps any tool report (or analysis) in one stable envelope:
+`schema` (`toolcase.result/v1`), `tool`, `status` (`ok`, `findings`, `error`, `not_run`),
+`exit_code`, a one-line `summary`, `findings`, `data`, and `meta` (counts, truncation,
+estimated tokens). Output is compact single-line JSON. `--max-items` (default 20) and
+`--max-chars` (default 6000) bound the response for AI context windows; when anything
+is cut, `meta.truncated` is `true` and `hint` says what to adjust. Without `--json`,
+tool output is unchanged. Details: [`docs/JSON_STANDARD.md`](docs/JSON_STANDARD.md).
+
+### Automatic tool selection (`--suggest`)
+
+Pick relevant tools for a task without a model or network call:
+
+```bash
+python improve.py --suggest "controleer beveiliging op secrets"
+python improve.py --suggest "analyseer php complexiteit" --json --suggest-limit 5
+python improve.py --suggest "controleer dit bestand" app.php
+```
+
+Deterministic keyword and file-extension scoring over all 63 tools with a
+generic fallback when nothing matches. Details: [`docs/TOOL_SELECTION.md`](docs/TOOL_SELECTION.md).
+
+### MCP server (stdio)
+
+```bash
+python improve.py --mcp                   # read-only tools (42) over JSON-RPC 2.0
+python improve.py --mcp --allow-write     # all 63 tools
+python improve.py --mcp --task "security review" --print-config
+```
+
+After `pip install .`, `toolcase-mcp` is available as a console script. Tool
+results use the same `toolcase.result/v1` envelope. Details:
+[`docs/MCP.md`](docs/MCP.md).
+
+### Benchmarks
+
+```bash
+python benchmarks/run_benchmark.py --runs 3
+```
+
+Measured on a fixed 12-file fixture: 57.9% fewer input tokens across four scan
+tasks (8,952 baseline tokens vs 3,765 envelope tokens) with 6,000-character envelopes.
+LLM inference time is not measured. Method and limits:
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
 ---
 

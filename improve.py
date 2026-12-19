@@ -62,11 +62,13 @@ __maker__ = "SmokerGreenOG"
 import _protect
 from safe_run import safe_run
 from safe_delete import safe_unlink
+from toolcase_core import output as tc_output
 import argparse
 import ast
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -460,6 +462,11 @@ EXIT_ERROR = 2  # Invalid input, syntax error, or internal error
 
 def main() -> int:
     """main — returns exit code: 0=clean, 1=findings, 2=error."""
+    _raw_argv = sys.argv[1:]
+    if "--mcp" in _raw_argv:
+        from toolcase_core.mcp_server import main as mcp_main
+
+        return mcp_main([arg for arg in _raw_argv if arg != "--mcp"])
     parser = argparse.ArgumentParser(
         description="Code Improvement Tool — Analyseer en verbeter code",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -480,7 +487,7 @@ Voorbeelden:
     parser.add_argument("--recursive", "-r", action="store_true", help="Recursief door directories (default: aan)")
     parser.add_argument("--no-recursive", action="store_true", help="Alleen top-level .py bestanden scannen")
     parser.add_argument("--verbose", "-v", action="store_true", help="Uitgebreide uitvoer")
-    parser.add_argument("--version", action="version", version="improve.py v5.5.4")
+    parser.add_argument("--version", action="version", version="improve.py v5.6.0")
     parser.add_argument(
         "--list-tools", action="store_true", help="Toon alle beschikbare tools in de ToolCase"
     )
@@ -681,7 +688,42 @@ Voorbeelden:
         choices=["all", "docs", "security", "code-quality", "tests"],
         help="Focus voor self-improve",
     )
-    parser.add_argument("--json", action="store_true", help="Self-improve output als JSON")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Een uniform JSON-resultaat (schema toolcase.result/v1) voor elke tool of analyse",
+    )
+    parser.add_argument(
+        "--max-items",
+        type=int,
+        default=tc_output.DEFAULT_MAX_ITEMS,
+        metavar="N",
+        help=f"Max aantal findings in JSON-resultaat (default: {tc_output.DEFAULT_MAX_ITEMS})",
+    )
+    parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=tc_output.DEFAULT_MAX_CHARS,
+        metavar="N",
+        help=f"Max tekens voor het hele JSON-resultaat (default: {tc_output.DEFAULT_MAX_CHARS})",
+    )
+    parser.add_argument(
+        "--suggest",
+        metavar="TASK",
+        help="Selecteer alleen relevante tools voor een taakbeschrijving (toolselectie)",
+    )
+    parser.add_argument(
+        "--suggest-limit",
+        type=int,
+        default=8,
+        metavar="N",
+        help="Max aantal voorgestelde tools voor --suggest (default: 8)",
+    )
+    parser.add_argument(
+        "--mcp",
+        action="store_true",
+        help="Start de ToolCase MCP-server (stdio, JSON-RPC 2.0)",
+    )
 
     # ── Language flag ──────────────────────────────────────
     add_lang_arg(parser)
@@ -718,6 +760,31 @@ Voorbeelden:
     if args.verify_install:
         ok = _verify_install()
         sys.exit(0 if ok else 1)
+
+    if args.suggest:
+        from toolcase_core import selector
+
+        selection = selector.select_tools(
+            args.suggest,
+            paths=[args.target] if args.target else None,
+            limit=args.suggest_limit,
+        )
+        if args.json:
+            envelope = tc_output.build_result(
+                "selector",
+                selection,
+                exit_code=0,
+                summary=(
+                    f"selector: {selection['count']} selected of "
+                    f"{selection['available_tools']} available tools"
+                ),
+                max_items=args.max_items,
+                max_chars=args.max_chars,
+            )
+            tc_output.emit(envelope)
+        else:
+            print(selector.format_selection(selection))
+        return EXIT_OK
 
     # ── CHEATSHEET ────────────────────────────────────────
     tool_flags = [
@@ -784,50 +851,161 @@ Voorbeelden:
     # ── Tool dispatcher ──────────────────────────────────
     tool_path = Path(__file__).parent
     _last_exit_code = 0
+    json_mode = bool(args.json)
 
-    def _run_script(script_name: str, *extra_args: str) -> int:
-        """Run a tool script and return its exit code."""
+    # Scripts whose CLI accepts --json (so the gateway can request structured
+    # output). Anything else is captured as plain text and wrapped as data.
+    _json_capable_scripts = frozenset({
+        "agent_memory.py", "api_contract_checker.py", "apk_reverse.py",
+        "backup_manager.py", "build_doctor.py", "button_action_scanner.py",
+        "changelog_generator.py", "check_syntax.py", "code_churn_analyzer.py",
+        "command_guard.py", "complexity.py", "config_validator.py",
+        "dead_code_finder.py", "dependency_audit.py", "dependency_visualizer.py",
+        "depgraph.py", "docs_sync.py", "env_check.py", "error_explainer.py",
+        "fake_ui_detector.py", "feature_gap_analyzer.py", "file_guard.py",
+        "frontend_backend_linker.py", "git_workflow_checker.py",
+        "license_checker.py", "log_viewer.py", "multiscan.py",
+        "patch_preview.py", "performance_profiler.py", "permission_audit.py",
+        "php_checker.py", "php_complexity.py", "php_config_audit.py",
+        "php_dead_code.py", "php_dep_audit.py", "php_depgraph.py",
+        "php_test_runner.py", "php_version_audit.py", "project_doctor.py",
+        "prompt_optimizer.py", "recursive_self_improve.py", "release_packager.py",
+        "release_readiness.py", "rollback.py", "route_scanner.py",
+        "safe_run.py", "scan_reliability.py", "security_scan.py",
+        "self_improve_loop.py", "skill_installer.py", "state_inspector.py",
+        "test_runner.py", "todo_tracker.py", "type_coverage.py",
+        "ui_consistency.py", "unity_control.py", "workspace_indexer.py",
+    })
+
+    def _tool_label(script_name: str) -> str:
+        if script_name.startswith("apk_reverse_suite"):
+            return "apk_reverse"
+        return Path(script_name).stem
+
+    def _emit_json(tool: str, payload=None, *, exit_code: int = 0,
+                   stdout_text: str = "", stderr: str = "",
+                   summary=None, findings=None) -> None:
+        envelope = tc_output.build_result(
+            tool,
+            payload,
+            exit_code=exit_code,
+            stdout_text=stdout_text,
+            stderr=stderr,
+            summary=summary,
+            findings=findings,
+            max_items=args.max_items,
+            max_chars=args.max_chars,
+        )
+        tc_output.emit(envelope)
+
+    def _json_fail(tool: str, message: str, code: int = EXIT_ERROR):
+        _emit_json(tool, None, exit_code=code, stderr=message, summary=message)
+        sys.exit(code)
+
+    def _fail_missing(target: str, tool: str = "improve"):
+        msg = t("file_not_found", lang=lang, target=target)
+        if json_mode:
+            _json_fail(tool, msg, EXIT_ERROR)
+        print(msg)
+        sys.exit(EXIT_ERROR)
+
+    def _banner(text: str) -> None:
+        if not json_mode:
+            print(text)
+
+    def _execute_script(script_name: str, *extra_args: str):
+        """Run a tool script; return (returncode, CompletedProcess, envelope|None)."""
         nonlocal _last_exit_code
         cmd = [sys.executable, str(tool_path / script_name)] + list(extra_args)
-        result = safe_run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        print(result.stdout)
-        if result.returncode != 0 and result.stderr.strip():
-            print(
-                f" {t('exit_code', lang=lang, code=result.returncode)} | {result.stderr[:300]}",
-                file=sys.stderr,
+        if (
+            script_name == "complexity.py"
+            and extra_args
+            and Path(extra_args[0]).is_dir()
+            and "--recursive" not in extra_args
+        ):
+            cmd.append("--recursive")
+        if (
+            json_mode
+            and script_name in _json_capable_scripts
+            and "--json" not in extra_args
+            and "-j" not in extra_args
+        ):
+            cmd.append("--json")
+        # Fixed internal script + argv list (never a shell).  safe_run scans
+        # every argument as if it were executable, which wrongly blocked
+        # analysers such as command_guard when their *input* contains "rm -rf".
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
             )
+        except subprocess.TimeoutExpired as exc:
+            out = exc.stdout or ""
+            err = exc.stderr or ""
+            if isinstance(out, bytes):
+                out = out.decode("utf-8", "replace")
+            if isinstance(err, bytes):
+                err = err.decode("utf-8", "replace")
+            result = subprocess.CompletedProcess(
+                cmd, 124, out, f"{err}\nTimed out after 300s".strip()
+            )
+        except OSError as exc:
+            result = subprocess.CompletedProcess(cmd, 1, "", str(exc))
         if result.returncode != 0:
             _last_exit_code = result.returncode
-        return result.returncode
+        if not json_mode:
+            return result.returncode, result, None
+        payload, parsed = tc_output.parse_json_output(result.stdout)
+        if not parsed:
+            payload = None
+        envelope = tc_output.build_result(
+            _tool_label(script_name),
+            payload,
+            exit_code=result.returncode,
+            stdout_text="" if parsed else result.stdout,
+            stderr=result.stderr,
+            max_items=args.max_items,
+            max_chars=args.max_chars,
+        )
+        return result.returncode, result, envelope
+
+    def _run_script(script_name: str, *extra_args: str) -> int:
+        """Run a tool script, emit its output, and return its exit code."""
+        rc, result, envelope = _execute_script(script_name, *extra_args)
+        if json_mode:
+            tc_output.emit(envelope)
+        else:
+            print(result.stdout)
+            if rc != 0 and result.stderr.strip():
+                print(
+                    f" {t('exit_code', lang=lang, code=rc)} | {result.stderr[:300]}",
+                    file=sys.stderr,
+                )
+        return rc
 
     # Legacy tools
     if args.multiscan:
         if not Path(args.multiscan).exists():
-            print(t("file_not_found", lang=lang, target=args.multiscan))
-            sys.exit(2)
-        print(f"\n{'=' * 60}\n 🛠  MULTISCAN — {args.multiscan}\n{'=' * 60}")
+            _fail_missing(args.multiscan, "multiscan")
+        _banner(f"\n{'=' * 60}\n 🛠  MULTISCAN — {args.multiscan}\n{'=' * 60}")
         _run_script("multiscan.py", args.multiscan)
         sys.exit(_last_exit_code)
 
     if args.complexity:
         if not Path(args.complexity).exists():
-            print(t("file_not_found", lang=lang, target=args.complexity))
-            sys.exit(2)
-        print(f"\n{'=' * 60}\n 📏 COMPLEXITEIT — {args.complexity}\n{'=' * 60}")
+            _fail_missing(args.complexity, "complexity")
+        _banner(f"\n{'=' * 60}\n 📏 COMPLEXITEIT — {args.complexity}\n{'=' * 60}")
         _run_script("complexity.py", args.complexity)
         sys.exit(_last_exit_code)
 
     if args.depgraph:
         if not Path(args.depgraph).exists():
-            print(t("file_not_found", lang=lang, target=args.depgraph))
-            sys.exit(2)
-        print(f"\n{'=' * 60}\n 🔗 DEPGRAPH — {args.depgraph}\n{'=' * 60}")
+            _fail_missing(args.depgraph, "depgraph")
+        _banner(f"\n{'=' * 60}\n 🔗 DEPGRAPH — {args.depgraph}\n{'=' * 60}")
         _run_script("depgraph.py", args.depgraph)
         sys.exit(_last_exit_code)
 
@@ -854,15 +1032,14 @@ Voorbeelden:
         if val:
             target = str(val)
             if not Path(target).exists():
-                print(t("file_not_found", lang=lang, target=target))
-                sys.exit(2)  # Input error, not findings
-            print(f"\n{'=' * 60}\n 🛠  {script.replace('.py', '').upper()} — {target}\n{'=' * 60}")
+                _fail_missing(target, _tool_label(script))
+            _banner(f"\n{'=' * 60}\n 🛠  {script.replace('.py', '').upper()} — {target}\n{'=' * 60}")
             _run_script(script, target)
             sys.exit(_last_exit_code)
 
     if args.rollback:
         action, target = args.rollback
-        print(f"\n{'=' * 60}\n 🔄 ROLLBACK {action} — {target}\n{'=' * 60}")
+        _banner(f"\n{'=' * 60}\n 🔄 ROLLBACK {action} — {target}\n{'=' * 60}")
         _run_script("rollback.py", action, target)
         sys.exit(_last_exit_code)
 
@@ -927,7 +1104,7 @@ Voorbeelden:
                 "apk_reverse": "🔍 APK REVERSE",
             }
             title = icon_map.get(arg_name, script_name.replace(".py", "").upper())
-            print(f"\n{'=' * 60}\n {title}\n{'=' * 60}")
+            _banner(f"\n{'=' * 60}\n {title}\n{'=' * 60}")
 
             if arg_name == "backup_mgr":
                 _run_script(script_name, val[0], val[1])
@@ -947,10 +1124,11 @@ Voorbeelden:
     # Dispatch self_improve_loop.py (standalone workflow)
     if args.self_improve:
         script = Path(__file__).parent / "self_improve_loop.py"
-        print(
+        _banner(
             f"\n{'=' * 60}\n ♻️  SELF-IMPROVE LOOP — 13-step autonome verbeteringsloop\n{'=' * 60}"
         )
-        sys.stdout.flush()
+        if not json_mode:
+            sys.stdout.flush()
         target = args.self_target or args.target or "."
         cmd = [sys.executable, str(script), target]
         if args.dry_run:
@@ -963,16 +1141,35 @@ Voorbeelden:
             cmd.extend(["--cycles", str(args.cycles)])
         if args.focus:
             cmd.extend(["--focus", args.focus])
-        if args.json:
+        if json_mode:
             cmd.append("--json")
-        result = safe_run(cmd, timeout=300)
+            result = safe_run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+                approval_required=False,
+            )
+            payload, parsed = tc_output.parse_json_output(result.stdout)
+            if not parsed:
+                payload = None
+            _emit_json(
+                "self_improve_loop",
+                payload,
+                exit_code=result.returncode,
+                stdout_text="" if parsed else result.stdout,
+                stderr=result.stderr,
+            )
+            sys.exit(result.returncode)
+        result = safe_run(cmd, timeout=300, approval_required=False)
         sys.exit(result.returncode)
 
     if args.core_scan:
         target = args.core_scan
         if not Path(target).exists():
-            print(t("file_not_found", lang=lang, target=target))
-            sys.exit(2)
+            _fail_missing(target, "core_scan")
         # 10 read-only tools as documented
         core_tools = [
             ("MULTISCAN", "multiscan.py"),
@@ -987,39 +1184,91 @@ Voorbeelden:
             ("LICENSE CHECK", "license_checker.py"),
         ]
         for tool_name, tool_script in core_tools:
-            print(f"\n{'=' * 60}\n 🛠  {tool_name} — {target}\n{'=' * 60}")
+            _banner(f"\n{'=' * 60}\n 🛠  {tool_name} — {target}\n{'=' * 60}")
+            if json_mode:
+                continue  # json_mode aggregates all tools into one envelope below
             _run_script(tool_script, target)
+        if json_mode:
+            child_envelopes = []
+            for tool_name, tool_script in core_tools:
+                _rc, _res, env = _execute_script(tool_script, target)
+                if env is not None:
+                    child_envelopes.append(env)
+            aggregated_findings = []
+            for env in child_envelopes:
+                for finding in env.get("findings", []):
+                    if isinstance(finding, dict):
+                        item = dict(finding)
+                        item.setdefault("tool", env.get("tool"))
+                    else:
+                        item = {"tool": env.get("tool"), "finding": finding}
+                    aggregated_findings.append(item)
+            payload = {
+                "target": target,
+                "tools_run": [env.get("tool") for env in child_envelopes],
+                "tools": [
+                    {
+                        "tool": env.get("tool"),
+                        "status": env.get("status"),
+                        "exit_code": env.get("exit_code"),
+                        "summary": env.get("summary"),
+                        "findings_total": env.get("meta", {}).get("findings_total", 0),
+                    }
+                    for env in child_envelopes
+                ],
+            }
+            _emit_json(
+                "core_scan",
+                payload,
+                exit_code=_last_exit_code,
+                findings=aggregated_findings,
+            )
         sys.exit(_last_exit_code)
 
     # ── Analyse modus ─────────────────────────────────────
-    print(t("code_improvement_tool", lang=lang, VERSION="5.4.1"))
-    print(f"{'=' * 60}")
+    if not json_mode:
+        print(t("code_improvement_tool", lang=lang, VERSION="5.6.0"))
+        print(f"{'=' * 60}")
 
     if args.code:
         report = process_snippet(args.code)
+        exit_code = EXIT_FINDINGS if report.get("issues") else EXIT_OK
+        if json_mode:
+            _emit_json("improve", report, exit_code=exit_code)
+            return exit_code
         print_report(report, args.verbose, lang)
-        return EXIT_FINDINGS if report.get("issues") else EXIT_OK
+        return exit_code
 
     target = args.target
     path = Path(target)
 
     if path.is_file():
         if not target.endswith(".py"):
-            print(t("not_python_file", lang=lang, target=target))
+            msg = t("not_python_file", lang=lang, target=target)
+            if json_mode:
+                _json_fail("improve", msg, EXIT_ERROR)
+            print(msg)
             return EXIT_ERROR
         report = analyze_file(target)
-        print_report(report, args.verbose, lang)
-
         has_issues = len(report.get("issues", [])) > 0 or not report.get("syntax_ok", True)
-        return EXIT_FINDINGS if has_issues else EXIT_OK
+        exit_code = EXIT_FINDINGS if has_issues else EXIT_OK
+        if json_mode:
+            _emit_json("improve", report, exit_code=exit_code)
+            return exit_code
+        print_report(report, args.verbose, lang)
+        return exit_code
 
     elif path.is_dir():
         files = find_python_files(target, args.recursive, args.no_recursive)
         if not files:
-            print(t("no_python_files", lang=lang, target=target))
+            msg = t("no_python_files", lang=lang, target=target)
+            if json_mode:
+                _json_fail("improve", msg, EXIT_ERROR)
+            print(msg)
             return EXIT_ERROR
 
-        print(t("files_found", lang=lang, n=len(files), target=target))
+        if not json_mode:
+            print(t("files_found", lang=lang, n=len(files), target=target))
         total_issues = 0
         all_ok = True
         reports = []
@@ -1027,10 +1276,37 @@ Voorbeelden:
         for f in files:
             report = analyze_file(f)
             reports.append(report)
-            print_report(report, args.verbose, lang)
+            if not json_mode:
+                print_report(report, args.verbose, lang)
             total_issues += len(report["issues"])
             if not report["syntax_ok"]:
                 all_ok = False
+
+        exit_code = EXIT_FINDINGS if (total_issues > 0 or not all_ok) else EXIT_OK
+        if json_mode:
+            aggregated = []
+            for report in reports:
+                for issue in report.get("issues", []):
+                    item = dict(issue) if isinstance(issue, dict) else {"issue": issue}
+                    item.setdefault("file", report.get("file"))
+                    aggregated.append(item)
+            payload = {
+                "target": target,
+                "files_scanned": len(files),
+                "total_issues": total_issues,
+                "all_syntax_ok": all_ok,
+                "files": [
+                    {
+                        "file": r.get("file"),
+                        "lines": r.get("lines"),
+                        "syntax_ok": r.get("syntax_ok"),
+                        "issues": len(r.get("issues", [])),
+                    }
+                    for r in reports
+                ],
+            }
+            _emit_json("improve", payload, exit_code=exit_code, findings=aggregated)
+            return exit_code
 
         print(f"\n{'=' * 60}")
         print(t("summary_title", lang=lang))
@@ -1040,9 +1316,9 @@ Voorbeelden:
         print(f" ⚠  {t('issues_found', lang=lang, n=total_issues)}")
         if total_issues > 0:
             print(f"\n{t('loop_hint_summary', lang=lang)}")
-        return EXIT_FINDINGS if (total_issues > 0 or not all_ok) else EXIT_OK
+        return exit_code
     else:
-        print(t("file_not_found", lang=lang, target=target))
+        _fail_missing(target, "improve")
         return EXIT_ERROR
 
 

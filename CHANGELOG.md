@@ -2,6 +2,29 @@
 
 All notable changes to ToolCase are documented in this file.
 
+## [5.6.0] — 2026-12-19
+
+### Added
+
+- **Uniform JSON result envelope** (`toolcase_core/output.py`, schema `toolcase.result/v1`): `improve.py --json` wraps any dispatched tool report or direct analysis in one stable shape (`schema`, `tool`, `status`, `exit_code`, `summary`, `findings`, `data`, `meta`) with compact single-line JSON. Findings are extracted from the first known list key (`findings`, `issues`, `warnings`, `errors`, `violations`, `todos`, `suggestions`, `recommendations`, `results`, `matches`, `items`) and the remainder stays in `data`.
+- **Token-bounded results**: `--max-items` (default 20) caps findings and `--max-chars` (default 6000) caps the whole envelope (data dropped first, then findings reduced). Truncation is explicit: `meta.truncated`, `meta.findings_total`, a clarifying `hint`, and `meta.tokens_estimate` with `meta.token_method` (`tiktoken:cl100k_base` or `estimate:chars/4`).
+- `docs/JSON_STANDARD.md` documents the envelope, status rules, findings extraction, truncation priority and gateway behaviour.
+- Tests for envelope construction, truncation, mixed-stdout parsing and the `improve.py --json` gateway.
+- **Automatic tool selection** (`toolcase_core/selector.py`, `toolcase_core/registry.py`): deterministic keyword and file-extension scoring over all 63 tools; `improve.py --suggest TASK [--suggest-limit N] [--json] [path]`; generic fallback when nothing matches; curated keywords and stopwords for English and Dutch. Documented in `docs/TOOL_SELECTION.md`.
+- **MCP server** (`toolcase_core/mcp_server.py`, `toolcase_core/mcp_specs.py`, `toolcase_core/registry.py`): newline-delimited JSON-RPC 2.0 over stdio on the same 63-tool registry. Read-only tools exposed by default (42), write tools behind `--allow-write`; `--task` scopes exposure via the selector; `--print-config`; protocol versions `2025-06-18`, `2025-03-26`, `2024-11-05`; explicit JSON Schema per tool; `-32602` validation errors; results use `toolcase.result/v1`. Console script `toolcase-mcp` and `improve.py --mcp`. Documented in `docs/MCP.md`.
+- **Benchmarks** (`benchmarks/run_benchmark.py`): fixed 12-file fixture, token comparison (baseline source read vs one `toolcase.result/v1` envelope) and median local execution time per scenario; supports `--json`, `--output`, `--scenario`, `--runs`. Recorded 5.6.0 result: 57.9% fewer tokens across four tasks with default `--max-chars 6000`; method and limits in `docs/BENCHMARKS.md`, raw data in `benchmarks/results-5.6.0.json`.
+- Tests for selector/registry, MCP protocol/validation/safety and the benchmark harness.
+
+### Changed
+
+- Envelope status rules: a payload with findings is reported as `findings` even when the tool exits non-zero for issues (e.g. `security_scan` exit 3); exit 1 with stderr and no findings is `error` instead of silently reporting `findings` with an empty list. `docs/JSON_STANDARD.md` updated.
+- Internal tool dispatch in `improve.py` and the MCP server no longer routes analyser input through `safe_run` (which misread arguments like `rm -rf /` for `command_guard` as a command to execute and blocked the tool). Fixed script paths and argv lists are executed directly without a shell; `complexity.py` receives `--recursive` when the gateway target is a directory.
+
+### Fixed
+
+- `improve.py` tool dispatch passed internal tool commands to `safe_run` without `approval_required=False`, so non-interactive runs were blocked as medium-risk commands (exit -1, no output). Dispatched internal tools and self-improve now run without an interactive approval prompt; the gateway remains safe because tool scripts and paths come from the installed package.
+- `improve.py --json --complexity <dir>` previously failed with an empty "ok/findings" envelope because `--recursive` was not passed and the error was misclassified; now passes `--recursive` and reports real errors as `error`.
+
 ## [5.5.4] - 2026-12-19
 
 ### Security
