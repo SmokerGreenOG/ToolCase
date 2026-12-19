@@ -56,7 +56,7 @@ def _prepare_output_dirs(
 
     for path in paths.values():
         if path.exists():
-            shutil.rmtree(path)
+            shutil.rmtree(path)  # nosec - validated managed output dir (no symlink)
     for name in names:
         paths[name].mkdir(parents=True)
 
