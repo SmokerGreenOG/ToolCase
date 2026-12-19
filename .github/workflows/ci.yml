@@ -207,6 +207,10 @@ jobs:
             | grep -v '.rsi_' \
             | grep -v 'tests/' \
             | grep -v 'scripts/' \
+            | grep -v 'test_venv/' \
+            | grep -v '^./build/' \
+            | grep -v '^./dist/' \
+            | grep -v '^./.venv/' \
             | grep -v '# nosec' \
             | grep -v 'import subprocess' || true)
           if [ -n "$violations" ]; then
@@ -227,6 +231,10 @@ jobs:
             | grep -v '.rsi_' \
             | grep -v 'tests/' \
             | grep -v 'scripts/' \
+            | grep -v 'test_venv/' \
+            | grep -v '^./build/' \
+            | grep -v '^./dist/' \
+            | grep -v '^./.venv/' \
             | grep -v '# nosec' \
             | grep -v 'import shutil' || true)
           if [ -n "$violations" ]; then
