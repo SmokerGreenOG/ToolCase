@@ -1,13 +1,25 @@
-# ⚡ ToolCase v5.7.0 — AI Agent Code Toolkit
+# ToolCase
+
+Find unfinished work in a source tree with a local command.
+
+**First run** · Python 3.11+, defusedxml installed by pip. From the source checkout in an activated environment run `python -m pip install .`. Then use the commands below in the [sample shop](https://github.com/SmokerGreenOG/SmokerGreenOG/blob/main/docs/WALKTHROUGH.md) or a fresh copy of a project you trust. PowerShell and POSIX shells use the same commands.
+
+```sh
+toolcase --todo-tracker .
+```
+
+On the linked shop example the output includes `prices.py:2 — validate quantity`. Open line 2 before deciding how the function should handle negative counts.
+
+Keep local reports and caches private. To report a problem, include your OS, tool version and a sanitized reproducer. Run the linked example after changing the integration. See [LICENSE](LICENSE) for terms.
+
+[Choose a tool](https://github.com/SmokerGreenOG/SmokerGreenOG/blob/main/docs/ECOSYSTEM.md) · [Run the four-file example](https://github.com/SmokerGreenOG/SmokerGreenOG/blob/main/docs/WALKTHROUGH.md)
 
 [![Version](https://img.shields.io/badge/version-5.7.0-7C3AED?style=flat-square)](https://github.com/SmokerGreenOG/ToolCase/releases)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square)](LICENSE)
-[![Hermes](https://img.shields.io/badge/hermes--agent-ready-06b6d4?style=flat-square)]()
 [![Bandit](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml/badge.svg)](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml)
 [![CI](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/ci.yml/badge.svg)](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/ci.yml)
 
-> **63 tools · 10 categories · RSI v2.0 · APK Reverse Suite · Unity Editor Bridge · Token Efficiency**
 > Built with ❤️ by [SmokerGreenOG](https://github.com/SmokerGreenOG)
 
 ---
@@ -23,21 +35,11 @@
 
 ## 🛡️ Security
 
-| Check | Status |
-|-------|--------|
-| HIGH/MEDIUM findings (ToolCase scanner) | **0** |
-| HIGH/MEDIUM findings (Bandit, medium+ confidence) | **0** |
-| External report | **Bandit SARIF artifact + Code Scanning** |
-| `eval()` / `exec()` in productiecode | **0** |
-| `shell=True` in subprocess | **0** |
-| `os.system()` calls | **0** |
-| License compliance | **63/63** |
-
----
+See [the security policy](SECURITY.md) and the [workflow history](https://github.com/SmokerGreenOG/ToolCase/actions/workflows/security.yml) for checks on a specific revision.
 
 ## 🚀 What is ToolCase?
 
-ToolCase is a portable code improvement toolkit for **AI agents** (Hermes, Claude Code, Codex) and **developers**. 63 tools across 10 categories — static analysis, security scanning, build diagnostics, release packaging, recursive self-improvement, APK reverse engineering, and Unity Editor control.
+ToolCase is a portable code improvement toolkit for **AI agents** (Hermes, Claude Code, Codex) and **developers**. It includes tools for common engineering tasks — static analysis, security scanning, build diagnostics, release packaging, recursive self-improvement, APK reverse engineering, and Unity Editor control.
 
 **Python 3.11+** with one hardened dependency (`defusedxml`). Linux and Windows CI-gated.
 
@@ -64,8 +66,9 @@ Developed and actively used by its creator with both OpenAI Codex and Hermes sin
 ```bash
 git clone https://github.com/SmokerGreenOG/ToolCase.git
 cd ToolCase
+python -m pip install .
 
-# Browse all 63 tools
+# Browse all registered tools
 python improve.py --list-tools
 
 # Full project audit
@@ -100,19 +103,19 @@ tool output is unchanged. Details: [`docs/JSON_STANDARD.md`](docs/JSON_STANDARD.
 Pick relevant tools for a task without a model or network call:
 
 ```bash
-python improve.py --suggest "controleer beveiliging op secrets"
-python improve.py --suggest "analyseer php complexiteit" --json --suggest-limit 5
-python improve.py --suggest "controleer dit bestand" app.php
+python improve.py --suggest "check for exposed secrets"
+python improve.py --suggest "analyze php complexity" --json --suggest-limit 5
+python improve.py --suggest "review this file" app.php
 ```
 
-Deterministic keyword and file-extension scoring over all 63 tools with a
+Deterministic keyword and file-extension scoring over all registered tools with a
 generic fallback when nothing matches. Details: [`docs/TOOL_SELECTION.md`](docs/TOOL_SELECTION.md).
 
 ### MCP server (stdio)
 
 ```bash
 python improve.py --mcp                   # read-only tools (42) over JSON-RPC 2.0
-python improve.py --mcp --allow-write     # all 63 tools
+python improve.py --mcp --allow-write     # all registered tools
 python improve.py --mcp --task "security review" --print-config
 ```
 
@@ -138,7 +141,7 @@ LLM inference time is not measured. Method and limits:
 ### 🔍 Code Quality
 | Tool | Description |
 |------|-------------|
-| `improve.py` | Main dispatcher — all 63 tools |
+| `improve.py` | Main dispatcher — all registered tools |
 | `multiscan.py` | Multi-language scan (.py/.ts/.tsx/.rs) |
 | `complexity.py` | Cyclomatic complexity & cognitive load |
 | `depgraph.py` | Dependency graph + circular deps |
