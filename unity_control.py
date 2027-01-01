@@ -59,13 +59,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-# Optional: requests for bridge mode
-try:
-    import urllib.request as urllib_request
-    import urllib.error as urllib_error
-except ImportError:
-    urllib_request = None
-    urllib_error = None
+from http.client import HTTPConnection, HTTPException
+from urllib.parse import urlencode, quote
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +201,15 @@ class BridgeClient:
     def __init__(self, host: str = BRIDGE_DEFAULT_HOST, port: int = BRIDGE_DEFAULT_PORT,
                  timeout: int = 30, token: Optional[str] = None,
                  project_root: Optional[Path] = None, read_only: bool = False):
-        self.base_url = f"http://{host}:{port}"
+        # Match the local-only Host policy in templates/HermesBridge.cs.
+        host = host.lower() if isinstance(host, str) else ""
+        if host not in ("localhost", "127.0.0.1", "::1", "[::1]"):
+            raise ValueError("HermesBridge requires a loopback host")
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("Invalid HermesBridge port")
+        self._host = "::1" if host == "[::1]" else host
+        self._port = port
+        self.base_url = f"http://{'[::1]' if self._host == '::1' else host}:{port}"
         self.timeout = timeout
         self.read_only = read_only
         self.token_error: Optional[str] = None
@@ -247,8 +250,6 @@ class BridgeClient:
                     "is lokaal geblokkeerd (geen verzoek verstuurd)."
                 ),
             }
-        if urllib_request is None:
-            return {"success": False, "error": "urllib is not available in this Python build"}
         if self.token_error:
             return {"success": False, "error": self.token_error}
         if not self.token:
@@ -260,10 +261,10 @@ class BridgeClient:
                     f"{BRIDGE_TOKEN_ENV}."
                 ),
             }
-        url = f"{self.base_url}/{endpoint}"
+        path = "/" + endpoint
         if params:
-            qs = "&".join(f"{k}={urllib_request.quote(str(v))}" for k, v in params.items() if v is not None)
-            url += f"?{qs}"
+            path += "?" + urlencode({k: v for k, v in params.items() if v is not None},
+                                    quote_via=quote, safe="/")
 
         data = None
         headers = {BRIDGE_TOKEN_HEADER: self.token}
@@ -271,30 +272,37 @@ class BridgeClient:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
 
-        req = urllib_request.Request(url, data=data, headers=headers, method=method)
+        # Direct HTTP only. Never forward the token via a proxy or redirect.
+        conn = HTTPConnection(self._host, self._port, timeout=self.timeout)
         try:
-            with urllib_request.urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib_error.HTTPError as e:
-            # Must come before URLError: HTTPError is a URLError subclass.
+            conn.request(method, path, body=data, headers=headers)
+            with conn.getresponse() as resp:
+                status, reason = resp.status, resp.reason
+                if 300 <= status < 400:
+                    return {"success": False, "status": status, "error": "Bridge redirect refused"}
+                raw = resp.read()
+            if 200 <= status < 300:
+                return json.loads(raw.decode("utf-8"))
             detail = ""
             try:
-                payload = json.loads(e.read().decode("utf-8", errors="replace"))
+                payload = json.loads(raw.decode("utf-8", errors="replace"))
                 if isinstance(payload, dict) and payload.get("error"):
                     detail = f" ({payload['error']})"
-            except Exception:
+            except json.JSONDecodeError:
                 pass
             hint = ""
-            if e.code == 401:
+            if status == 401:
                 hint = " Bridge token missing or expired; restart HermesBridge to get a new token."
-            elif e.code == 403:
+            elif status == 403:
                 hint = " This token has no write permission; use the write token."
-            return {"success": False, "status": e.code,
-                    "error": f"HTTP {e.code}: {e.reason}{detail}.{hint}"}
-        except urllib_error.URLError as e:
-            return {"success": False, "error": f"Bridge connection failed: {e.reason}. Is Unity Editor running with HermesBridge started?"}
-        except json.JSONDecodeError:
+            return {"success": False, "status": status,
+                    "error": f"HTTP {status}: {reason}{detail}.{hint}"}
+        except (OSError, HTTPException) as exc:
+            return {"success": False, "error": f"Bridge connection failed: {exc}. Is Unity Editor running with HermesBridge started?"}
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return {"success": False, "error": "Invalid JSON response from bridge"}
+        finally:
+            conn.close()
 
     def ping(self) -> dict:
         return self._request("GET", "ping")

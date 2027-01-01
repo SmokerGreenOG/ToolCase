@@ -46,10 +46,11 @@ jobs:
 
       - name: Upload Bandit report artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bandit-sarif
           path: bandit.sarif
+          if-no-files-found: error
 
       - name: Publish findings to GitHub Code Scanning
         if: always()

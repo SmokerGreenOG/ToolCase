@@ -278,29 +278,52 @@ def test_bridge_client_read_only_allows_read_with_read_token(tmp_path, monkeypat
     token_dir = tmp_path / "Library"
     token_dir.mkdir()
     (token_dir / "HermesBridge.token").write_text("read=r1\nwrite=w1\n", encoding="utf-8")
-    seen = {}
+    from unittest.mock import MagicMock
 
-    class FakeResp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self):
-            return b'{"success": true, "data": "pong"}'
-
-    def fake_urlopen(req, timeout=None):
-        seen["token"] = req.get_header("X-hermes-bridge-token")
-        seen["url"] = req.full_url
-        return FakeResp()
-
-    monkeypatch.setattr(uc.urllib_request, "urlopen", fake_urlopen)
+    transport = MagicMock()
+    monkeypatch.setattr(uc, "HTTPConnection", transport)
+    conn = transport.return_value
+    response = conn.getresponse.return_value.__enter__.return_value
+    response.status = 200
+    response.read.return_value = b'{"success": true, "data": "pong"}'
     client = uc.BridgeClient(project_root=tmp_path, read_only=True)
-    result = client.ping()
-    assert result == {"success": True, "data": "pong"}
-    assert seen["url"].endswith("/ping")
-    assert seen["token"] == "r1"
+    assert client.ping() == {"success": True, "data": "pong"}
+    transport.assert_called_once_with("localhost", uc.BRIDGE_DEFAULT_PORT, timeout=30)
+    conn.request.assert_called_once_with("GET", "/ping", body=None,
+                                         headers={uc.BRIDGE_TOKEN_HEADER: "r1"})
+    conn.close.assert_called_once()
+
+
+def test_bridge_rejects_nonlocal_destinations_before_token_lookup(monkeypatch):
+    import pytest
+    import unity_control as uc
+
+    monkeypatch.setattr(uc, "find_bridge_token", lambda *a, **k: pytest.fail("token lookup"))
+    for host in ("example.invalid", "file:///tmp", "localhost@other.invalid", "127.0.0.1/path"):
+        with pytest.raises(ValueError, match="loopback"):
+            uc.BridgeClient(host=host)
+    for port in (0, 65536, "80", True):
+        with pytest.raises(ValueError, match="port"):
+            uc.BridgeClient(port=port)
+
+
+def test_bridge_never_follows_redirects(monkeypatch):
+    from unittest.mock import MagicMock
+    import unity_control as uc
+
+    for status in (301, 302, 303, 307, 308):
+        transport = MagicMock()
+        monkeypatch.setattr(uc, "HTTPConnection", transport)
+        conn = transport.return_value
+        response = conn.getresponse.return_value.__enter__.return_value
+        response.status = status
+        response.headers = {"Location": "https://example.invalid/"}
+        client = uc.BridgeClient(host="127.0.0.1", port=8080, token="test-token")
+        result = client.ping()
+        assert result["success"] is False and result["status"] == status
+        transport.assert_called_once_with("127.0.0.1", 8080, timeout=30)
+        conn.request.assert_called_once()
+        conn.close.assert_called_once()
 
 
 # ── 5.5.4: optional tiktoken dependency ─────────────────────
